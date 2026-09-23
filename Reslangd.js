@@ -12,8 +12,8 @@
     };
 
     const SK_EMAIL = 'reslangd_tidbok_email';
-    const SK_PASS  = 'reslangd_tidbok_pass';
-    const SK_UID   = 'reslangd_tidbok_uid';
+    const SK_PASS = 'reslangd_tidbok_pass';
+    const SK_UID = 'reslangd_tidbok_uid';
     const SK_REMEMBER = 'reslangd_remember_me';
 
     let tidbokApp = null;
@@ -22,10 +22,13 @@
     let tidbokUid = null;
     let authenticated = false;
     let analysisRows = [];
+    let cachedProjects = [];
+    let cachedAddresses = [];
+    let cachedVehicles = [];
 
-    const log  = (...a) => console.log('✨ Reslängd:', ...a);
+    const log = (...a) => console.log('✨ Reslängd:', ...a);
     const warn = (...a) => console.warn('Reslängd:', ...a);
-    const err  = (...a) => console.error('Reslängd:', ...a);
+    const err = (...a) => console.error('Reslängd:', ...a);
 
     function rememberEnabled() {
         const v = localStorage.getItem(SK_REMEMBER);
@@ -208,11 +211,16 @@
     }
 
     async function ensureProjectsLoaded() {
-        if (typeof projects !== 'undefined' && Array.isArray(projects) && projects.length) return projects;
+        if (typeof projects !== 'undefined' && Array.isArray(projects) && projects.length) {
+            cachedProjects = projects;
+            return projects;
+        }
+        if (cachedProjects.length) return cachedProjects;
         try {
             const snap = await database.ref('projects').once('value');
             const arr = [];
             snap.forEach(c => { const p = c.val(); p.id = c.key; arr.push(p); });
+            cachedProjects = arr;
             return arr;
         } catch (e) { err('load projects:', e.message); return []; }
     }
@@ -228,13 +236,33 @@
     }
 
     async function ensureVehiclesLoaded() {
-        if (typeof vehicles !== 'undefined' && Array.isArray(vehicles) && vehicles.length) return vehicles;
+        if (typeof vehicles !== 'undefined' && Array.isArray(vehicles) && vehicles.length) {
+            cachedVehicles = vehicles;
+            return vehicles;
+        }
+        if (cachedVehicles.length) return cachedVehicles;
         try {
             const snap = await database.ref('vehicles').once('value');
             const arr = [];
             snap.forEach(c => { const v = c.val(); v.id = c.key; arr.push(v); });
+            cachedVehicles = arr;
             return arr;
         } catch (e) { err('load vehicles:', e.message); return []; }
+    }
+
+    async function ensureAddressesLoaded() {
+        if (typeof addresses !== 'undefined' && Array.isArray(addresses) && addresses.length) {
+            cachedAddresses = addresses;
+            return addresses;
+        }
+        if (cachedAddresses.length) return cachedAddresses;
+        try {
+            const snap = await database.ref('addresses').once('value');
+            const arr = [];
+            snap.forEach(c => { const a = c.val(); a.id = c.key; arr.push(a); });
+            cachedAddresses = arr;
+            return arr;
+        } catch (e) { err('load addresses:', e.message); return []; }
     }
 
     async function getLastKmForVehicle(vehicleReg) {
@@ -283,6 +311,66 @@
         return scored[0].trip;
     }
 
+    async function getLastTripByUser(userUid) {
+        if (!userUid) return null;
+        const allTrips = await ensureTripsLoaded();
+        const userTrips = allTrips
+            .filter(t => t.created_by_uid === userUid && t.bil)
+            .sort((a, b) => new Date(b.datum) - new Date(a.datum));
+        return userTrips.length ? userTrips[0] : null;
+    }
+
+    async function resolveVehicleForRow(row, userChoice, templateTrip) {
+        if (userChoice) return { regnr: userChoice, reason: 'vald av användaren' };
+
+        if (templateTrip && templateTrip.bil) {
+            return { regnr: templateTrip.bil, reason: 'senaste resan för samma projekt' };
+        }
+
+        const userTrip = await getLastTripByUser(currentUser ? currentUser.uid : null);
+        if (userTrip && userTrip.bil) {
+            return { regnr: userTrip.bil, reason: 'ditt senaste fordon' };
+        }
+
+        const mainSel = document.getElementById('mainVehicleSelect');
+        if (mainSel && mainSel.value) {
+            const vList = await ensureVehiclesLoaded();
+            const v = vList.find(x => x.id === mainSel.value);
+            if (v) return { regnr: v.regnr, reason: 'huvudval i formuläret' };
+        }
+
+        const bilSel = document.getElementById('bil');
+        if (bilSel && bilSel.value) {
+            return { regnr: bilSel.value, reason: 'valt i tripFormuläret' };
+        }
+
+        const vList = await ensureVehiclesLoaded();
+        if (vList.length) {
+            return { regnr: vList[0].regnr, reason: 'första fordonet (fallback)' };
+        }
+
+        return { regnr: '', reason: 'inget fordon tillgängligt' };
+    }
+
+    async function buildRowDefaults(row, userChoiceVehicle) {
+        const template = row.kjMatch ? await getLastTripForProject(row.kjMatch, userChoiceVehicle) : null;
+        const vehicleInfo = await resolveVehicleForRow(row, userChoiceVehicle, template);
+
+        let reslangd = 10;
+        if (template && template.reslangd > 0) reslangd = template.reslangd;
+
+        return {
+            vehicle: vehicleInfo.regnr,
+            vehicleReason: vehicleInfo.reason,
+            reslangd: reslangd,
+            startAddr: template ? (template.start_adress || '') : '',
+            syfteAddr: template ? (template.syfte_adress || '') : '',
+            slutAddr: template ? (template.slut_adress || '') : '',
+            syfteText: (template && template.syfte_text) || 'Mätkonsultuppdrag',
+            template: template
+        };
+    }
+
     function insertButton() {
         const form = document.getElementById('tripForm');
         if (!form) return warn('#tripForm saknas');
@@ -316,14 +404,15 @@
 
         const html = [
             '<div id="autoFillTidbokModal" class="modal">',
-            '  <div class="modal-content" style="max-width: 1150px;">',
+            '  <div class="modal-content" style="max-width: 1400px;">',
             '    <span class="close" onclick="closeModal(\'autoFillTidbokModal\')">&times;</span>',
             '    <h2 class="text-xl font-bold text-gray-800 mb-1">',
             '      <span style="font-size:20px;">✨</span> Ange Reslängd automatik',
             '    </h2>',
             '    <p class="text-sm text-gray-600 mb-4">',
-            '      Jämför dina Tidbok-poster mot befintliga resor i körjournalen och välj vad som ska skapas.',
+            '      Jämför dina Tidbok-poster mot körjournalen. Alla fält är redigerbara innan du genererar.',
             '    </p>',
+
             '    <div id="tidbokSetupSection">',
             '      <div class="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4">',
             '        <h3 class="font-semibold text-blue-800 mb-2">Anslut till Tidbok</h3>',
@@ -342,6 +431,7 @@
             '        <div id="tidbokConnectStatus" class="mt-2 text-xs"></div>',
             '      </div>',
             '    </div>',
+
             '    <div id="tidbokResultsSection" class="hidden">',
             '      <div class="bg-gray-50 rounded-lg p-3 mb-3 flex flex-wrap items-center gap-3">',
             '        <label class="text-sm font-medium text-gray-700">Period:</label>',
@@ -350,21 +440,28 @@
             '        <button type="button" id="tidbokAnalyzeBtn" class="text-sm px-4 py-1.5 rounded bg-purple-500 text-white hover:bg-purple-600 font-medium">🔍 Analysera</button>',
             '        <span id="tidbokUidLabel" class="text-xs text-gray-500 ml-auto"></span>',
             '      </div>',
-            '      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">',
+
+            '      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">',
             '        <div class="bg-blue-50 border border-blue-200 rounded-lg p-3">',
             '          <div class="flex items-center gap-2">',
             '            <span style="font-size:16px;">🚗</span>',
-            '            <label class="text-sm font-medium text-gray-700">Fordon:</label>',
+            '            <label class="text-sm font-medium text-gray-700">Standardfordon:</label>',
             '            <select id="tidbokVehicleSelect" class="input-enhanced text-sm flex-1" style="padding:6px 10px;">',
-            '              <option value="">Auto-välj</option>',
+            '              <option value="">Auto (från historik)</option>',
             '            </select>',
             '          </div>',
+            '          <div class="text-xs text-gray-500 mt-1">Kan ändras per rad i tabellen</div>',
             '        </div>',
             '        <div class="bg-purple-50 border border-purple-200 rounded-lg p-3 flex items-center gap-2">',
             '          <input type="checkbox" id="tidbokSelectAll" style="width:16px;height:16px;cursor:pointer;">',
             '          <label for="tidbokSelectAll" class="text-sm text-purple-800 font-medium cursor-pointer select-none">Välj alla som saknas</label>',
             '        </div>',
+            '        <div class="bg-amber-50 border border-amber-200 rounded-lg p-3 flex items-center gap-2">',
+            '          <button type="button" id="tidbokResetAllBtn" class="text-xs px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-600 text-white font-medium">↻ Återställ alla rader</button>',
+            '          <span class="text-xs text-amber-800">Återställer från historik</span>',
+            '        </div>',
             '      </div>',
+
             '      <div id="tidbokSummary" class="mb-3 hidden">',
             '        <div class="flex flex-wrap gap-2 text-xs">',
             '          <span id="summaryMissing" class="px-3 py-1 rounded-full bg-amber-100 text-amber-800 font-medium"></span>',
@@ -372,7 +469,9 @@
             '          <span id="summarySelected" class="px-3 py-1 rounded-full bg-blue-100 text-blue-800 font-medium"></span>',
             '        </div>',
             '      </div>',
+
             '      <div id="tidbokResultsContainer"></div>',
+
             '      <div class="mt-4 pt-4 border-t flex flex-wrap justify-between items-center gap-3">',
             '        <span id="tidbokGenStatus" class="text-sm text-gray-600"></span>',
             '        <div class="flex gap-2">',
@@ -381,6 +480,7 @@
             '        </div>',
             '      </div>',
             '    </div>',
+
             '    <div class="mt-6 pt-4 border-t flex justify-end">',
             '      <button type="button" onclick="closeModal(\'autoFillTidbokModal\')" class="px-5 py-2 text-sm bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg font-medium">Stäng</button>',
             '    </div>',
@@ -394,6 +494,7 @@
         document.getElementById('tidbokDisconnectBtn').addEventListener('click', onDisconnectClick);
         document.getElementById('tidbokAnalyzeBtn').addEventListener('click', analyze);
         document.getElementById('tidbokGenerateBtn').addEventListener('click', generateSelected);
+        document.getElementById('tidbokResetAllBtn').addEventListener('click', resetAllRows);
         document.getElementById('tidbokCancelGenBtn').addEventListener('click', function () {
             closeModal('autoFillTidbokModal');
         });
@@ -508,13 +609,16 @@
 
         const vSelect = document.getElementById('tidbokVehicleSelect');
         const vList = await ensureVehiclesLoaded();
-        vSelect.innerHTML = '<option value="">Auto-välj</option>';
+        vSelect.innerHTML = '<option value="">Auto (från historik)</option>';
         vList.forEach(function (v) {
             const opt = document.createElement('option');
             opt.value = v.regnr;
             opt.textContent = v.regnr;
             vSelect.appendChild(opt);
         });
+
+        await ensureProjectsLoaded();
+        await ensureAddressesLoaded();
 
         analyze();
     }
@@ -526,6 +630,7 @@
         try {
             const from = document.getElementById('tidbokDateFrom').value;
             const to = document.getElementById('tidbokDateTo').value;
+            const userChoiceVehicle = document.getElementById('tidbokVehicleSelect').value;
 
             const tidbokData = await fetchTidbokData(tidbokUid, from, to);
             const kjProjects = await ensureProjectsLoaded();
@@ -580,7 +685,25 @@
                 }
             }
 
-            analysisRows = Array.from(groups.values()).sort(function (a, b) {
+            analysisRows = await Promise.all(
+                Array.from(groups.values()).map(async function (group) {
+                    const defaults = await buildRowDefaults(group, userChoiceVehicle);
+                    return Object.assign({}, group, {
+                        edit: {
+                            vehicle: defaults.vehicle,
+                            vehicleReason: defaults.vehicleReason,
+                            reslangd: defaults.reslangd,
+                            startAddr: defaults.startAddr,
+                            syfteAddr: defaults.syfteAddr,
+                            slutAddr: defaults.slutAddr,
+                            syfteText: defaults.syfteText,
+                            template: defaults.template
+                        }
+                    });
+                })
+            );
+
+            analysisRows.sort(function (a, b) {
                 if (!!a.kjTrip !== !!b.kjTrip) return a.kjTrip ? 1 : -1;
                 return new Date(b.date) - new Date(a.date);
             });
@@ -590,6 +713,40 @@
             err('Analyze:', e);
             container.innerHTML = '<div class="text-center py-6 text-red-500"><p>Fel vid analys: ' + escapeHtml(e.message) + '</p></div>';
         }
+    }
+
+    async function resetAllRows() {
+        const userChoiceVehicle = document.getElementById('tidbokVehicleSelect').value;
+        for (const row of analysisRows) {
+            if (row.kjTrip) continue;
+            const defaults = await buildRowDefaults(row, userChoiceVehicle);
+            row.edit.vehicle = defaults.vehicle;
+            row.edit.vehicleReason = defaults.vehicleReason;
+            row.edit.reslangd = defaults.reslangd;
+            row.edit.startAddr = defaults.startAddr;
+            row.edit.syfteAddr = defaults.syfteAddr;
+            row.edit.slutAddr = defaults.slutAddr;
+            row.edit.syfteText = defaults.syfteText;
+            row.edit.template = defaults.template;
+        }
+        renderAnalysisTable();
+        log('Alla rader återställda från historik');
+    }
+
+    async function resetSingleRow(idx) {
+        const row = analysisRows[idx];
+        if (!row || row.kjTrip) return;
+        const userChoiceVehicle = document.getElementById('tidbokVehicleSelect').value;
+        const defaults = await buildRowDefaults(row, userChoiceVehicle);
+        row.edit.vehicle = defaults.vehicle;
+        row.edit.vehicleReason = defaults.vehicleReason;
+        row.edit.reslangd = defaults.reslangd;
+        row.edit.startAddr = defaults.startAddr;
+        row.edit.syfteAddr = defaults.syfteAddr;
+        row.edit.slutAddr = defaults.slutAddr;
+        row.edit.syfteText = defaults.syfteText;
+        row.edit.template = defaults.template;
+        renderAnalysisTable();
     }
 
     function renderAnalysisTable() {
@@ -611,13 +768,40 @@
         document.getElementById('summaryRegistered').textContent = '✅ ' + registeredCount + ' redan registrerade';
         document.getElementById('summarySelected').textContent = '☑️ 0 valda';
 
-        let html = '<div class="overflow-x-auto border rounded-lg"><table class="min-w-full text-sm">';
+        const addressesOptions = cachedAddresses.map(function (a) {
+            return '<option value="' + escapeHtml(a.full) + '">' + escapeHtml(a.full) + '</option>';
+        }).join('');
+
+        const vehiclesOptions = cachedVehicles.map(function (v) {
+            return '<option value="' + escapeHtml(v.regnr) + '">' + escapeHtml(v.regnr) + '</option>';
+        }).join('');
+
+        const purposeOptions = [
+            'Mätkonsultuppdrag',
+            'Mätkonsultuppdrag och tankning',
+            'Projektbesök',
+            'Möte',
+            'Kundbesök',
+            'Leverans',
+            'Inköp',
+            'Service',
+            'Annat'
+        ].map(function (p) {
+            return '<option value="' + p + '">' + p + '</option>';
+        }).join('');
+
+        let html = '<div class="overflow-x-auto border rounded-lg"><table class="min-w-full text-xs">';
         html += '<thead class="bg-gray-100"><tr>';
         html += '<th class="px-2 py-2 w-8"></th>';
-        html += '<th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Datum</th>';
-        html += '<th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Tidbok-projekt</th>';
-        html += '<th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Körjournal-status</th>';
-        html += '<th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Info</th>';
+        html += '<th class="px-2 py-2 text-left font-medium text-gray-600 uppercase">Datum</th>';
+        html += '<th class="px-2 py-2 text-left font-medium text-gray-600 uppercase">Tidbok-projekt</th>';
+        html += '<th class="px-2 py-2 text-left font-medium text-gray-600 uppercase">Fordon</th>';
+        html += '<th class="px-2 py-2 text-left font-medium text-gray-600 uppercase">Start</th>';
+        html += '<th class="px-2 py-2 text-left font-medium text-gray-600 uppercase">Syfte</th>';
+        html += '<th class="px-2 py-2 text-left font-medium text-gray-600 uppercase">Slut</th>';
+        html += '<th class="px-2 py-2 text-left font-medium text-gray-600 uppercase">Km</th>';
+        html += '<th class="px-2 py-2 text-left font-medium text-gray-600 uppercase">Anteckning</th>';
+        html += '<th class="px-2 py-2 w-16"></th>';
         html += '</tr></thead><tbody>';
 
         analysisRows.forEach(function (row, idx) {
@@ -626,28 +810,121 @@
             const companyName = row.company ? row.company.name : '';
             const isRegistered = !!row.kjTrip;
 
-            const checkboxCell = isRegistered
-                ? '<td class="px-2 py-2 text-center"><span class="text-green-600">✅</span></td>'
-                : '<td class="px-2 py-2 text-center"><input type="checkbox" class="row-checkbox" data-idx="' + idx + '" style="width:18px;height:18px;cursor:pointer;"></td>';
-
-            let kjCell = '';
             if (isRegistered) {
                 const trip = row.kjTrip;
-                kjCell = '<div class="text-xs"><div class="font-medium text-green-700">✓ Redan registrerad</div><div class="text-gray-600">' + escapeHtml(trip.bil || '') + ' · ' + (trip.reslangd || 0) + ' km</div></div>';
-            } else if (row.kjMatch) {
-                kjCell = '<div class="text-xs"><div class="font-medium text-amber-700">⚠️ Saknas – matchar Körjournal</div><div class="text-gray-600">' + escapeHtml(row.kjMatch.code) + ' - ' + escapeHtml(row.kjMatch.name) + '</div><div class="text-gray-400">(matchning ' + Math.round(row.matchScore * 100) + '%)</div></div>';
-            } else {
-                kjCell = '<div class="text-xs"><div class="font-medium text-red-600">✗ Saknas – ingen matchning</div><div class="text-gray-500">Skapa projektet i Körjournal först</div></div>';
+                html += '<tr class="border-b bg-green-50/40">';
+                html += '<td class="px-2 py-2 text-center"><span class="text-green-600">✅</span></td>';
+                html += '<td class="px-2 py-2 text-gray-700 whitespace-nowrap">' + dateStr + '</td>';
+                html += '<td class="px-2 py-2"><div class="text-gray-800 font-medium">' + escapeHtml(projName) + '</div>' + (companyName ? '<div class="text-gray-400">' + escapeHtml(companyName) + '</div>' : '') + '</td>';
+                html += '<td colspan="7" class="px-2 py-2 text-green-700">Redan registrerad: ' + escapeHtml(trip.bil || '') + ' · ' + (trip.reslangd || 0) + ' km</td>';
+                html += '</tr>';
+                return;
             }
 
-            const notes = row.notes.join(' · ').substring(0, 80);
+            const canEdit = !!row.kjMatch;
 
-            html += '<tr class="border-b hover:bg-gray-50 ' + (isRegistered ? 'bg-green-50/30' : '') + '">';
-            html += checkboxCell;
-            html += '<td class="px-3 py-2 text-gray-700 whitespace-nowrap">' + dateStr + '</td>';
-            html += '<td class="px-3 py-2"><div class="text-gray-800 font-medium text-xs">' + escapeHtml(projName) + '</div>' + (companyName ? '<div class="text-xs text-gray-400">' + escapeHtml(companyName) + '</div>' : '') + '</td>';
-            html += '<td class="px-3 py-2">' + kjCell + '</td>';
-            html += '<td class="px-3 py-2 text-xs text-gray-500 italic max-w-xs">' + (notes ? escapeHtml(notes) + (row.notes.join('').length > 80 ? '…' : '') : '') + '</td>';
+            if (!canEdit) {
+                html += '<tr class="border-b bg-red-50/40">';
+                html += '<td class="px-2 py-2 text-center">';
+                html += '<input type="checkbox" class="row-checkbox" data-idx="' + idx + '" style="width:18px;height:18px;cursor:pointer;">';
+                html += '</td>';
+                html += '<td class="px-2 py-2 text-gray-700 whitespace-nowrap">' + dateStr + '</td>';
+                html += '<td class="px-2 py-2"><div class="text-gray-800 font-medium">' + escapeHtml(projName) + '</div>' + (companyName ? '<div class="text-gray-400">' + escapeHtml(companyName) + '</div>' : '') + '</td>';
+                html += '<td colspan="7" class="px-2 py-2 text-red-600">✗ Ingen matchning — skapa projektet i Körjournal först</td>';
+                html += '</tr>';
+                return;
+            }
+
+            const edit = row.edit;
+            const matchBadgeColor = row.matchScore >= 0.9 ? 'text-green-600' : 'text-amber-600';
+
+            html += '<tr class="border-b hover:bg-gray-50" data-row-idx="' + idx + '">';
+
+            html += '<td class="px-2 py-2 text-center">';
+            html += '<input type="checkbox" class="row-checkbox" data-idx="' + idx + '" style="width:18px;height:18px;cursor:pointer;">';
+            html += '</td>';
+
+            html += '<td class="px-2 py-2 text-gray-700 whitespace-nowrap">' + dateStr + '</td>';
+
+            html += '<td class="px-2 py-2 min-w-[180px]">';
+            html += '<div class="text-gray-800 font-medium">' + escapeHtml(projName) + '</div>';
+            if (companyName) html += '<div class="text-gray-400">' + escapeHtml(companyName) + '</div>';
+            html += '<div class="' + matchBadgeColor + '">→ ' + escapeHtml(row.kjMatch.code) + ' - ' + escapeHtml(row.kjMatch.name) + ' (' + Math.round(row.matchScore * 100) + '%)</div>';
+            html += '</td>';
+
+            html += '<td class="px-2 py-2 min-w-[100px]">';
+            html += '<select class="row-vehicle input-enhanced" data-idx="' + idx + '" style="padding:4px 6px;font-size:12px;width:100%;">';
+            html += '<option value="">—</option>';
+            if (edit.vehicle && !cachedVehicles.some(function (v) { return v.regnr === edit.vehicle; })) {
+                html += '<option value="' + escapeHtml(edit.vehicle) + '" selected>' + escapeHtml(edit.vehicle) + '</option>';
+            }
+            cachedVehicles.forEach(function (v) {
+                const sel = v.regnr === edit.vehicle ? 'selected' : '';
+                html += '<option value="' + escapeHtml(v.regnr) + '" ' + sel + '>' + escapeHtml(v.regnr) + '</option>';
+            });
+            html += '</select>';
+            html += '<div class="text-xs text-gray-400 mt-0.5" title="' + escapeHtml(edit.vehicleReason) + '">' + escapeHtml(edit.vehicleReason) + '</div>';
+            html += '</td>';
+
+            html += '<td class="px-2 py-2 min-w-[180px]">';
+            html += '<select class="row-start input-enhanced" data-idx="' + idx + '" style="padding:4px 6px;font-size:12px;width:100%;">';
+            html += '<option value="">—</option>';
+            if (edit.startAddr && !cachedAddresses.some(function (a) { return a.full === edit.startAddr; })) {
+                html += '<option value="' + escapeHtml(edit.startAddr) + '" selected>' + escapeHtml(edit.startAddr) + '</option>';
+            }
+            cachedAddresses.forEach(function (a) {
+                const sel = a.full === edit.startAddr ? 'selected' : '';
+                html += '<option value="' + escapeHtml(a.full) + '" ' + sel + '>' + escapeHtml(a.full) + '</option>';
+            });
+            html += '</select>';
+            html += '</td>';
+
+            html += '<td class="px-2 py-2 min-w-[180px]">';
+            html += '<select class="row-syfte input-enhanced" data-idx="' + idx + '" style="padding:4px 6px;font-size:12px;width:100%;">';
+            html += '<option value="">—</option>';
+            if (edit.syfteAddr && !cachedAddresses.some(function (a) { return a.full === edit.syfteAddr; })) {
+                html += '<option value="' + escapeHtml(edit.syfteAddr) + '" selected>' + escapeHtml(edit.syfteAddr) + '</option>';
+            }
+            cachedAddresses.forEach(function (a) {
+                const sel = a.full === edit.syfteAddr ? 'selected' : '';
+                html += '<option value="' + escapeHtml(a.full) + '" ' + sel + '>' + escapeHtml(a.full) + '</option>';
+            });
+            html += '</select>';
+            html += '</td>';
+
+            html += '<td class="px-2 py-2 min-w-[180px]">';
+            html += '<select class="row-slut input-enhanced" data-idx="' + idx + '" style="padding:4px 6px;font-size:12px;width:100%;">';
+            html += '<option value="">—</option>';
+            if (edit.slutAddr && !cachedAddresses.some(function (a) { return a.full === edit.slutAddr; })) {
+                html += '<option value="' + escapeHtml(edit.slutAddr) + '" selected>' + escapeHtml(edit.slutAddr) + '</option>';
+            }
+            cachedAddresses.forEach(function (a) {
+                const sel = a.full === edit.slutAddr ? 'selected' : '';
+                html += '<option value="' + escapeHtml(a.full) + '" ' + sel + '>' + escapeHtml(a.full) + '</option>';
+            });
+            html += '</select>';
+            html += '</td>';
+
+            html += '<td class="px-2 py-2 min-w-[80px]">';
+            html += '<input type="number" class="row-reslangd input-enhanced" data-idx="' + idx + '" value="' + edit.reslangd + '" min="1" style="padding:4px 6px;font-size:12px;width:100%;">';
+            html += '</td>';
+
+            html += '<td class="px-2 py-2 min-w-[150px]">';
+            html += '<select class="row-syftetext input-enhanced" data-idx="' + idx + '" style="padding:4px 6px;font-size:12px;width:100%;">';
+            if (!['Mätkonsultuppdrag','Mätkonsultuppdrag och tankning','Projektbesök','Möte','Kundbesök','Leverans','Inköp','Service','Annat'].includes(edit.syfteText)) {
+                html += '<option value="' + escapeHtml(edit.syfteText) + '" selected>' + escapeHtml(edit.syfteText) + '</option>';
+            }
+            ['Mätkonsultuppdrag','Mätkonsultuppdrag och tankning','Projektbesök','Möte','Kundbesök','Leverans','Inköp','Service','Annat'].forEach(function (p) {
+                const sel = p === edit.syfteText ? 'selected' : '';
+                html += '<option value="' + p + '" ' + sel + '>' + p + '</option>';
+            });
+            html += '</select>';
+            html += '</td>';
+
+            html += '<td class="px-2 py-2 text-center">';
+            html += '<button type="button" class="row-reset text-xs px-2 py-1 rounded bg-amber-400 hover:bg-amber-500 text-white font-medium" data-idx="' + idx + '" title="Återställ från historik">↻</button>';
+            html += '</td>';
+
             html += '</tr>';
         });
 
@@ -658,6 +935,51 @@
             cb.addEventListener('change', function () {
                 updateRowVisual(cb.closest('tr'), cb.checked);
                 updateGenerateBtn();
+            });
+        });
+
+        container.querySelectorAll('.row-vehicle').forEach(function (el) {
+            el.addEventListener('change', function () {
+                const idx = parseInt(this.dataset.idx, 10);
+                analysisRows[idx].edit.vehicle = this.value;
+                analysisRows[idx].edit.vehicleReason = 'vald manuellt';
+            });
+        });
+
+        container.querySelectorAll('.row-start').forEach(function (el) {
+            el.addEventListener('change', function () {
+                analysisRows[parseInt(this.dataset.idx, 10)].edit.startAddr = this.value;
+            });
+        });
+
+        container.querySelectorAll('.row-syfte').forEach(function (el) {
+            el.addEventListener('change', function () {
+                analysisRows[parseInt(this.dataset.idx, 10)].edit.syfteAddr = this.value;
+            });
+        });
+
+        container.querySelectorAll('.row-slut').forEach(function (el) {
+            el.addEventListener('change', function () {
+                analysisRows[parseInt(this.dataset.idx, 10)].edit.slutAddr = this.value;
+            });
+        });
+
+        container.querySelectorAll('.row-reslangd').forEach(function (el) {
+            el.addEventListener('input', function () {
+                const v = parseInt(this.value, 10) || 0;
+                analysisRows[parseInt(this.dataset.idx, 10)].edit.reslangd = v;
+            });
+        });
+
+        container.querySelectorAll('.row-syftetext').forEach(function (el) {
+            el.addEventListener('change', function () {
+                analysisRows[parseInt(this.dataset.idx, 10)].edit.syfteText = this.value;
+            });
+        });
+
+        container.querySelectorAll('.row-reset').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                resetSingleRow(parseInt(this.dataset.idx, 10));
             });
         });
 
@@ -698,66 +1020,62 @@
         btn.disabled = true;
         btn.textContent = 'Genererar…';
 
-        const vSelect = document.getElementById('tidbokVehicleSelect');
-        let chosenVehicle = vSelect.value;
+        const invalid = [];
+        selectedIdx.forEach(function (idx) {
+            const row = analysisRows[idx];
+            if (!row || row.kjTrip) return;
+            if (!row.edit.vehicle) invalid.push(row.date + ' (inget fordon)');
+            if (!row.edit.reslangd || row.edit.reslangd <= 0) invalid.push(row.date + ' (ogiltig reslängd)');
+            if (!row.edit.startAddr) invalid.push(row.date + ' (ingen startadress)');
+            if (!row.edit.syfteAddr) invalid.push(row.date + ' (ingen syfteadress)');
+            if (!row.edit.slutAddr) invalid.push(row.date + ' (ingen slutadress)');
+        });
 
-        if (!chosenVehicle) {
-            const vList = await ensureVehiclesLoaded();
-            if (!vList.length) {
-                showReslangdAlert('⚠️ Inga fordon tillgängliga. Skapa ett fordon först.', 'error');
-                btn.disabled = false;
-                updateGenerateBtn();
-                return;
-            }
-            chosenVehicle = vList[0].regnr;
+        if (invalid.length) {
+            showReslangdAlert('⚠️ Fyll i alla obligatoriska fält:\n' + invalid.join('\n'), 'error');
+            btn.disabled = false;
+            updateGenerateBtn();
+            return;
         }
 
-        log('Genererar', selectedIdx.length, 'resor med fordon', chosenVehicle);
+        log('Genererar', selectedIdx.length, 'resor');
 
         let created = 0;
         const failed = [];
-
-        let currentKm = await getLastKmForVehicle(chosenVehicle);
         const uid = currentUser ? currentUser.uid : null;
         const email = currentUser ? currentUser.email : 'system';
 
         const rowsToGen = selectedIdx
-            .map(function (i) { return analysisRows[i]; })
-            .filter(function (r) { return !r.kjTrip; })
-            .sort(function (a, b) { return new Date(a.date) - new Date(b.date); });
+            .map(function (i) { return { idx: i, row: analysisRows[i] }; })
+            .filter(function (x) { return x.row && !x.row.kjTrip; })
+            .sort(function (a, b) { return new Date(a.row.date) - new Date(b.row.date); });
 
-        for (const row of rowsToGen) {
-            if (!row.kjMatch) {
-                failed.push(row.date + ' (inget Körjournal-projekt)');
-                continue;
+        const vehicleLastKm = {};
+
+        for (const item of rowsToGen) {
+            const row = item.row;
+            const vehicleReg = row.edit.vehicle;
+
+            if (vehicleLastKm[vehicleReg] === undefined) {
+                vehicleLastKm[vehicleReg] = await getLastKmForVehicle(vehicleReg);
             }
 
-            const template = await getLastTripForProject(row.kjMatch, chosenVehicle);
-
-            let reslangd = null;
-            if (template && template.reslangd > 0) reslangd = template.reslangd;
-            else reslangd = 10;
-
-            const startAddr = template ? template.start_adress : '';
-            const syfteAddr = template ? template.syfte_adress : '';
-            const slutAddr = template ? template.slut_adress : '';
-            const syfteText = (template && template.syfte_text) || 'Mätkonsultuppdrag';
-
-            const kmStart = currentKm;
-            const kmStop = kmStart + reslangd;
+            const kmStart = vehicleLastKm[vehicleReg];
+            const kmStop = kmStart + row.edit.reslangd;
+            vehicleLastKm[vehicleReg] = kmStop;
 
             const tripData = {
                 datum: new Date(row.date + 'T12:00:00').toISOString(),
                 km_start: kmStart,
                 km_stop: kmStop,
-                reslangd: reslangd,
-                start_adress: startAddr,
-                syfte_adress: syfteAddr,
-                slut_adress: slutAddr,
-                syfte_text: syfteText,
+                reslangd: row.edit.reslangd,
+                start_adress: row.edit.startAddr,
+                syfte_adress: row.edit.syfteAddr,
+                slut_adress: row.edit.slutAddr,
+                syfte_text: row.edit.syfteText,
                 projekt: row.kjMatch.code,
                 projektNamn: row.kjMatch.name,
-                bil: chosenVehicle,
+                bil: vehicleReg,
                 created_by: email,
                 created_at: new Date().toISOString(),
                 created_by_uid: uid
@@ -765,38 +1083,40 @@
 
             try {
                 await database.ref('trips').push(tripData);
-                currentKm = kmStop;
                 created++;
-                log('  ✓ ' + row.date + ': ' + kmStart + '→' + kmStop + ' (' + reslangd + ' km)');
+                log('  ✓ ' + row.date + ' [' + vehicleReg + ']: ' + kmStart + '→' + kmStop + ' (' + row.edit.reslangd + ' km)');
             } catch (e) {
                 err('Fel vid skapande:', e);
                 failed.push(row.date + ' (' + e.message + ')');
             }
         }
 
-        if (created > 0 && chosenVehicle) {
+        const vehiclesToUpdate = Object.keys(vehicleLastKm);
+        for (const vReg of vehiclesToUpdate) {
             try {
                 const vList = await ensureVehiclesLoaded();
-                const v = vList.find(function (x) { return x.regnr === chosenVehicle; });
+                const v = vList.find(function (x) { return x.regnr === vReg; });
                 if (v) {
                     await database.ref('vehicles/' + v.id).update({
-                        last_km: currentKm,
+                        last_km: vehicleLastKm[vReg],
                         updated_at: new Date().toISOString(),
                         updated_by: email
                     });
                 }
-            } catch (e) { warn('last_km update:', e.message); }
+            } catch (e) { warn('last_km update ' + vReg + ':', e.message); }
         }
 
         if (created > 0 && typeof reconcileVehicleTrips === 'function') {
-            try { await reconcileVehicleTrips(chosenVehicle); } catch (e) { }
+            for (const vReg of vehiclesToUpdate) {
+                try { await reconcileVehicleTrips(vReg); } catch (e) { }
+            }
         }
 
         if (typeof loadTrips === 'function') loadTrips();
         if (typeof loadVehicles === 'function') loadVehicles();
 
         if (created > 0 && failed.length === 0) {
-            showReslangdAlert('✅ ' + created + ' resa(-or) skapade för ' + chosenVehicle, 'success');
+            showReslangdAlert('✅ ' + created + ' resa(-or) skapade', 'success');
             closeModal('autoFillTidbokModal');
         } else if (created > 0) {
             showReslangdAlert('⚠️ ' + created + ' skapade, ' + failed.length + ' misslyckades:\n' + failed.join('\n'), 'error');
@@ -818,7 +1138,7 @@
     function showReslangdAlert(message, type) {
         const el = document.createElement('div');
         el.className = 'alert alert-' + (type === 'error' ? 'error' : 'success');
-        el.style.cssText = 'position: fixed; top: 20px; right: 20px; z-index: 10000; max-width: 480px; box-shadow: 0 10px 25px rgba(0,0,0,0.15); white-space: pre-line; line-height: 1.5;';
+        el.style.cssText = 'position: fixed; top: 20px; right: 20px; z-index: 10000; max-width: 520px; box-shadow: 0 10px 25px rgba(0,0,0,0.15); white-space: pre-line; line-height: 1.5;';
         el.textContent = message;
         document.body.appendChild(el);
         setTimeout(function () {
@@ -884,15 +1204,17 @@
             const p = await ensureProjectsLoaded();
             const t = await ensureTripsLoaded();
             const v = await ensureVehiclesLoaded();
+            const a = await ensureAddressesLoaded();
             const r = {
                 tidbok: { uid: tidbokUid, auth: authenticated },
-                counts: { projects: p.length, trips: t.length, vehicles: v.length },
+                counts: { projects: p.length, trips: t.length, vehicles: v.length, addresses: a.length },
                 remember: rememberEnabled(),
                 storage: {
                     email: !!getStored(SK_EMAIL),
                     pass: !!getStored(SK_PASS),
                     uid: !!getStored(SK_UID)
                 },
+                analysisRows: analysisRows.length,
                 currentUser: currentUser ? { uid: currentUser.uid, email: currentUser.email } : null
             };
             console.log(r);
