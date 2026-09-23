@@ -1,19 +1,6 @@
-// ============================================================
-// Reslängd.js v5 - Ange Reslängd automatik
-// ============================================================
-//  • Autentiserar en sekundär Firebase-app mot Tidbok
-//  • Jämför Tidbok-poster mot befintliga Körjournal-resor
-//  • Visar en tabell med checkboxes för att välja vad som ska skapas
-//  • Skriver DIREKT till Firebase (ingen form.submit())
-//  • Använder senaste resan för samma projekt som mall
-// ============================================================
-
 (function () {
     'use strict';
 
-    // ══════════════════════════════════════════════════════════
-    // CONFIG
-    // ══════════════════════════════════════════════════════════
     const TIDBOK_CONFIG = {
         apiKey: "AIzaSyAI-VxrbSC-d1WscOkpY9d8NaEUgdjneeE",
         authDomain: "tidbok-df555.firebaseapp.com",
@@ -27,31 +14,75 @@
     const SK_EMAIL = 'reslangd_tidbok_email';
     const SK_PASS  = 'reslangd_tidbok_pass';
     const SK_UID   = 'reslangd_tidbok_uid';
+    const SK_REMEMBER = 'reslangd_remember_me';
 
-    let tidbokApp = null, tidbokDb = null, tidbokAuth = null;
-    let tidbokUid = null, authenticated = false;
-
-    // Estado de la sesión de análisis
-    let analysisRows = []; // filas activas con checkboxes
+    let tidbokApp = null;
+    let tidbokDb = null;
+    let tidbokAuth = null;
+    let tidbokUid = null;
+    let authenticated = false;
+    let analysisRows = [];
 
     const log  = (...a) => console.log('✨ Reslängd:', ...a);
     const warn = (...a) => console.warn('Reslängd:', ...a);
     const err  = (...a) => console.error('Reslängd:', ...a);
 
-    // ══════════════════════════════════════════════════════════
-    // 1) FIREBASE INIT
-    // ══════════════════════════════════════════════════════════
+    function rememberEnabled() {
+        const v = localStorage.getItem(SK_REMEMBER);
+        return v === null ? true : v === '1';
+    }
+
+    function setRemember(value) {
+        localStorage.setItem(SK_REMEMBER, value ? '1' : '0');
+    }
+
+    function getStored(key) {
+        if (rememberEnabled()) {
+            return localStorage.getItem(key) || sessionStorage.getItem(key);
+        }
+        return sessionStorage.getItem(key) || localStorage.getItem(key);
+    }
+
+    function setStored(key, value) {
+        if (rememberEnabled()) {
+            localStorage.setItem(key, value);
+            sessionStorage.removeItem(key);
+        } else {
+            sessionStorage.setItem(key, value);
+            localStorage.removeItem(key);
+        }
+    }
+
+    function removeStored(key) {
+        localStorage.removeItem(key);
+        sessionStorage.removeItem(key);
+    }
+
+    function moveStorageToCurrent() {
+        if (rememberEnabled()) {
+            [SK_EMAIL, SK_PASS, SK_UID].forEach(k => {
+                const v = sessionStorage.getItem(k);
+                if (v) { localStorage.setItem(k, v); sessionStorage.removeItem(k); }
+            });
+        } else {
+            [SK_EMAIL, SK_PASS, SK_UID].forEach(k => {
+                const v = localStorage.getItem(k);
+                if (v) { sessionStorage.setItem(k, v); localStorage.removeItem(k); }
+            });
+        }
+    }
+
     function initTidbokFirebase() {
         try {
             try { tidbokApp = firebase.app('tidbok-secondary'); }
             catch (e) { tidbokApp = firebase.initializeApp(TIDBOK_CONFIG, 'tidbok-secondary'); }
-            tidbokDb   = tidbokApp.database();
+            tidbokDb = tidbokApp.database();
             tidbokAuth = tidbokApp.auth();
 
-            const se = sessionStorage.getItem(SK_EMAIL);
-            const sp = sessionStorage.getItem(SK_PASS);
+            const se = getStored(SK_EMAIL);
+            const sp = getStored(SK_PASS);
             if (se && sp) {
-                log('Försöker återställa session…');
+                log('Återställer session…');
                 tidbokAuth.signInWithEmailAndPassword(se, sp)
                     .then(cred => {
                         tidbokUid = cred.user.uid;
@@ -60,9 +91,9 @@
                     })
                     .catch(e => {
                         warn('Session misslyckades:', e.message);
-                        sessionStorage.removeItem(SK_EMAIL);
-                        sessionStorage.removeItem(SK_PASS);
-                        sessionStorage.removeItem(SK_UID);
+                        removeStored(SK_EMAIL);
+                        removeStored(SK_PASS);
+                        removeStored(SK_UID);
                     });
             }
             log('Firebase kopplad (sekundär app)');
@@ -73,16 +104,13 @@
         }
     }
 
-    // ══════════════════════════════════════════════════════════
-    // 2) AUTH
-    // ══════════════════════════════════════════════════════════
     async function signInToTidbok(email, password) {
         const cred = await tidbokAuth.signInWithEmailAndPassword(email, password);
         tidbokUid = cred.user.uid;
         authenticated = true;
-        sessionStorage.setItem(SK_EMAIL, email);
-        sessionStorage.setItem(SK_PASS, password);
-        sessionStorage.setItem(SK_UID, tidbokUid);
+        setStored(SK_EMAIL, email);
+        setStored(SK_PASS, password);
+        setStored(SK_UID, tidbokUid);
         return tidbokUid;
     }
 
@@ -90,14 +118,11 @@
         if (tidbokAuth) tidbokAuth.signOut();
         tidbokUid = null;
         authenticated = false;
-        sessionStorage.removeItem(SK_EMAIL);
-        sessionStorage.removeItem(SK_PASS);
-        sessionStorage.removeItem(SK_UID);
+        removeStored(SK_EMAIL);
+        removeStored(SK_PASS);
+        removeStored(SK_UID);
     }
 
-    // ══════════════════════════════════════════════════════════
-    // 3) NORMALIZE + FUZZY MATCH
-    // ══════════════════════════════════════════════════════════
     function normalizeText(str) {
         return String(str || '')
             .toLowerCase()
@@ -122,10 +147,10 @@
     }
 
     function findMatchingKorjournalProject(tidbokProject, kjProjectsList) {
-        if (!kjProjectsList?.length || !tidbokProject) return null;
+        if (!kjProjectsList || !kjProjectsList.length || !tidbokProject) return null;
 
-        // Por nombre
-        let best = null, bestScore = 0;
+        let best = null;
+        let bestScore = 0;
         for (const p of kjProjectsList) {
             const s = fuzzyScore(tidbokProject.name, p.name);
             if (s > bestScore) { bestScore = s; best = p; }
@@ -134,7 +159,6 @@
             return { project: best, confidence: bestScore >= 0.9 ? 'high' : 'medium', score: bestScore };
         }
 
-        // Por código
         if (tidbokProject.code) {
             const tidbokCode = normalizeText(tidbokProject.code);
             for (const p of kjProjectsList) {
@@ -146,49 +170,43 @@
         return null;
     }
 
-    // ══════════════════════════════════════════════════════════
-    // 4) FETCH TIDBOK
-    // ══════════════════════════════════════════════════════════
     async function fetchTidbokData(uid, dateFrom, dateTo) {
         if (!authenticated) throw new Error('Inte inloggad på Tidbok');
 
         const [projSnap, compSnap, recSnap] = await Promise.all([
-            tidbokDb.ref(`users/${uid}/projects`).once('value'),
-            tidbokDb.ref(`users/${uid}/companies`).once('value'),
-            tidbokDb.ref(`users/${uid}/records`).once('value')
+            tidbokDb.ref('users/' + uid + '/projects').once('value'),
+            tidbokDb.ref('users/' + uid + '/companies').once('value'),
+            tidbokDb.ref('users/' + uid + '/records').once('value')
         ]);
 
-        const projects  = projSnap.val() || {};
+        const projects = projSnap.val() || {};
         const companies = compSnap.val() || {};
         const allRecords = recSnap.val() || {};
 
         const fromDate = dateFrom ? new Date(dateFrom + 'T00:00:00') : null;
-        const toDate   = dateTo   ? new Date(dateTo   + 'T23:59:59') : null;
+        const toDate = dateTo ? new Date(dateTo + 'T23:59:59') : null;
 
         const records = [];
         Object.entries(allRecords).forEach(([id, rec]) => {
             if (!rec || !rec.date) return;
             const recDate = new Date(rec.date + 'T12:00:00');
             if (fromDate && recDate < fromDate) return;
-            if (toDate   && recDate > toDate)   return;
+            if (toDate && recDate > toDate) return;
 
             const project = rec.projectId ? projects[rec.projectId] : null;
             const company = project && project.companyId ? companies[project.companyId] : null;
 
-            records.push({
-                id, ...rec,
-                project: project ? { ...project, id: rec.projectId } : null,
-                company: company ? { ...company, id: project.companyId } : null
-            });
+            records.push(Object.assign({}, rec, {
+                id: id,
+                project: project ? Object.assign({}, project, { id: rec.projectId }) : null,
+                company: company ? Object.assign({}, company, { id: project.companyId }) : null
+            }));
         });
 
         records.sort((a, b) => new Date(b.date) - new Date(a.date));
-        return { records, projects, companies };
+        return { records: records, projects: projects, companies: companies };
     }
 
-    // ══════════════════════════════════════════════════════════
-    // 5) SAFE LOADERS
-    // ══════════════════════════════════════════════════════════
     async function ensureProjectsLoaded() {
         if (typeof projects !== 'undefined' && Array.isArray(projects) && projects.length) return projects;
         try {
@@ -224,9 +242,9 @@
         if (typeof vehiclesLastKm !== 'undefined' && vehiclesLastKm[vehicleReg]) {
             return vehiclesLastKm[vehicleReg].km;
         }
-        const trips = await ensureTripsLoaded();
-        const vTrips = trips.filter(t => t.bil === vehicleReg)
-                            .sort((a, b) => new Date(b.datum) - new Date(a.datum));
+        const allTrips = await ensureTripsLoaded();
+        const vTrips = allTrips.filter(t => t.bil === vehicleReg)
+            .sort((a, b) => new Date(b.datum) - new Date(a.datum));
         if (vTrips.length) return vTrips[0].km_stop;
 
         const vList = await ensureVehiclesLoaded();
@@ -234,28 +252,23 @@
         return v ? (v.last_km || v.initialKm || 0) : 0;
     }
 
-    // ══════════════════════════════════════════════════════════
-    // 6) BUSCAR ÚLTIMO VIAJE PARA UN PROYECTO (por nombre)
-    // ══════════════════════════════════════════════════════════
     async function getLastTripForProject(kjProject, vehicleReg) {
         if (!kjProject) return null;
-        const trips = await ensureTripsLoaded();
+        const allTrips = await ensureTripsLoaded();
         const allProjects = await ensureProjectsLoaded();
         const codeToName = {};
         allProjects.forEach(p => { codeToName[p.code] = p.name; });
 
-        const target = normalizeText(kjProject.name);
-
-        const scored = trips
-            .filter(t => t.projekt && (t.reslangd >= 0))
+        const scored = allTrips
+            .filter(t => t.projekt && t.reslangd >= 0)
             .map(t => {
                 const name = codeToName[t.projekt];
                 if (!name) return { trip: t, score: 0, sameVehicle: false };
                 const score = fuzzyScore(name, kjProject.name);
                 return {
                     trip: t,
-                    score,
-                    sameVehicle: vehicleReg && t.bil === vehicleReg
+                    score: score,
+                    sameVehicle: !!(vehicleReg && t.bil === vehicleReg)
                 };
             })
             .filter(x => x.score >= 0.5);
@@ -270,9 +283,6 @@
         return scored[0].trip;
     }
 
-    // ══════════════════════════════════════════════════════════
-    // 7) INSERT BUTTON + MODAL
-    // ══════════════════════════════════════════════════════════
     function insertButton() {
         const form = document.getElementById('tripForm');
         if (!form) return warn('#tripForm saknas');
@@ -285,10 +295,8 @@
         btn.type = 'button';
         btn.id = 'autoFillTidbokBtn';
         btn.className = 'px-5 py-2 text-sm font-medium rounded-lg transition-all duration-200';
-        btn.style.cssText = `background: linear-gradient(135deg, #8b5cf6, #ec4899); color: white;
-            box-shadow: 0 4px 15px rgba(139, 92, 246, 0.3);
-            display: flex; align-items: center; gap: 6px;`;
-        btn.innerHTML = `<span style="font-size:15px;">✨</span><span>Ange Reslängd automatik</span>`;
+        btn.style.cssText = 'background: linear-gradient(135deg, #8b5cf6, #ec4899); color: white; box-shadow: 0 4px 15px rgba(139, 92, 246, 0.3); display: flex; align-items: center; gap: 6px;';
+        btn.innerHTML = '<span style="font-size:15px;">✨</span><span>Ange Reslängd automatik</span>';
         btn.addEventListener('mouseenter', () => {
             btn.style.transform = 'translateY(-2px)';
             btn.style.boxShadow = '0 8px 20px rgba(139, 92, 246, 0.4)';
@@ -306,103 +314,79 @@
     function insertModal() {
         if (document.getElementById('autoFillTidbokModal')) return;
 
-        const html = `
-        <div id="autoFillTidbokModal" class="modal">
-            <div class="modal-content" style="max-width: 1150px;">
-                <span class="close" onclick="closeModal('autoFillTidbokModal')">&times;</span>
-                <h2 class="text-xl font-bold text-gray-800 mb-1">
-                    <span style="font-size:20px;">✨</span> Ange Reslängd automatik
-                </h2>
-                <p class="text-sm text-gray-600 mb-4">
-                    Jämför dina Tidbok-poster mot befintliga resor i körjournalen och välj vad som ska skapas.
-                </p>
-
-                <div id="tidbokSetupSection">
-                    <div class="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4">
-                        <h3 class="font-semibold text-blue-800 mb-2">Anslut till Tidbok</h3>
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
-                            <input type="email" id="tidbokEmailInput" placeholder="E-post"
-                                class="input-enhanced w-full text-sm" style="padding:10px 14px;">
-                            <input type="password" id="tidbokPasswordInput" placeholder="Lösenord"
-                                class="input-enhanced w-full text-sm" style="padding:10px 14px;">
-                        </div>
-                        <div class="flex gap-2">
-                            <button type="button" id="tidbokConnectBtn" class="btn-gradient-primary text-sm px-4">
-                                Anslut
-                            </button>
-                            <button type="button" id="tidbokDisconnectBtn"
-                                class="text-sm px-4 py-2 rounded-lg bg-gray-200 hover:bg-gray-300 text-gray-700 font-medium hidden">
-                                Koppla från
-                            </button>
-                        </div>
-                        <div id="tidbokConnectStatus" class="mt-2 text-xs"></div>
-                    </div>
-                </div>
-
-                <div id="tidbokResultsSection" class="hidden">
-                    <div class="bg-gray-50 rounded-lg p-3 mb-3 flex flex-wrap items-center gap-3">
-                        <label class="text-sm font-medium text-gray-700">Period:</label>
-                        <input type="date" id="tidbokDateFrom" class="input-enhanced text-sm" style="padding:6px 10px;">
-                        <input type="date" id="tidbokDateTo" class="input-enhanced text-sm" style="padding:6px 10px;">
-                        <button type="button" id="tidbokAnalyzeBtn"
-                            class="text-sm px-4 py-1.5 rounded bg-purple-500 text-white hover:bg-purple-600 font-medium">
-                            🔍 Analysera
-                        </button>
-                        <span id="tidbokUidLabel" class="text-xs text-gray-500 ml-auto"></span>
-                    </div>
-
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
-                        <div class="bg-blue-50 border border-blue-200 rounded-lg p-3">
-                            <div class="flex items-center gap-2">
-                                <span style="font-size:16px;">🚗</span>
-                                <label class="text-sm font-medium text-gray-700">Fordon:</label>
-                                <select id="tidbokVehicleSelect" class="input-enhanced text-sm flex-1" style="padding:6px 10px;">
-                                    <option value="">Auto-välj</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="bg-purple-50 border border-purple-200 rounded-lg p-3 flex items-center gap-2">
-                            <input type="checkbox" id="tidbokSelectAll" style="width:16px;height:16px;cursor:pointer;">
-                            <label for="tidbokSelectAll" class="text-sm text-purple-800 font-medium cursor-pointer select-none">
-                                Välj alla som saknas
-                            </label>
-                        </div>
-                    </div>
-
-                    <div id="tidbokSummary" class="mb-3 hidden">
-                        <div class="flex flex-wrap gap-2 text-xs">
-                            <span id="summaryMissing" class="px-3 py-1 rounded-full bg-amber-100 text-amber-800 font-medium"></span>
-                            <span id="summaryRegistered" class="px-3 py-1 rounded-full bg-green-100 text-green-800 font-medium"></span>
-                            <span id="summarySelected" class="px-3 py-1 rounded-full bg-blue-100 text-blue-800 font-medium"></span>
-                        </div>
-                    </div>
-
-                    <div id="tidbokResultsContainer"></div>
-
-                    <div class="mt-4 pt-4 border-t flex flex-wrap justify-between items-center gap-3">
-                        <span id="tidbokGenStatus" class="text-sm text-gray-600"></span>
-                        <div class="flex gap-2">
-                            <button type="button" id="tidbokCancelGenBtn"
-                                class="px-5 py-2 text-sm bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg font-medium">
-                                Avbryt
-                            </button>
-                            <button type="button" id="tidbokGenerateBtn"
-                                class="px-5 py-2 text-sm btn-gradient-success font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-                                disabled>
-                                ✅ Generera valda
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="mt-6 pt-4 border-t flex justify-end">
-                    <button type="button" onclick="closeModal('autoFillTidbokModal')"
-                        class="px-5 py-2 text-sm bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg font-medium">
-                        Stäng
-                    </button>
-                </div>
-            </div>
-        </div>`;
+        const html = [
+            '<div id="autoFillTidbokModal" class="modal">',
+            '  <div class="modal-content" style="max-width: 1150px;">',
+            '    <span class="close" onclick="closeModal(\'autoFillTidbokModal\')">&times;</span>',
+            '    <h2 class="text-xl font-bold text-gray-800 mb-1">',
+            '      <span style="font-size:20px;">✨</span> Ange Reslängd automatik',
+            '    </h2>',
+            '    <p class="text-sm text-gray-600 mb-4">',
+            '      Jämför dina Tidbok-poster mot befintliga resor i körjournalen och välj vad som ska skapas.',
+            '    </p>',
+            '    <div id="tidbokSetupSection">',
+            '      <div class="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4">',
+            '        <h3 class="font-semibold text-blue-800 mb-2">Anslut till Tidbok</h3>',
+            '        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">',
+            '          <input type="email" id="tidbokEmailInput" placeholder="E-post" class="input-enhanced w-full text-sm" style="padding:10px 14px;">',
+            '          <input type="password" id="tidbokPasswordInput" placeholder="Lösenord" class="input-enhanced w-full text-sm" style="padding:10px 14px;">',
+            '        </div>',
+            '        <div class="flex items-center gap-2 mb-3">',
+            '          <input type="checkbox" id="tidbokRememberMe" checked style="width:16px;height:16px;cursor:pointer;">',
+            '          <label for="tidbokRememberMe" class="text-xs text-blue-700 cursor-pointer select-none font-medium">Kom ihåg mig på denna enhet</label>',
+            '        </div>',
+            '        <div class="flex gap-2">',
+            '          <button type="button" id="tidbokConnectBtn" class="btn-gradient-primary text-sm px-4">Anslut</button>',
+            '          <button type="button" id="tidbokDisconnectBtn" class="text-sm px-4 py-2 rounded-lg bg-gray-200 hover:bg-gray-300 text-gray-700 font-medium hidden">Koppla från</button>',
+            '        </div>',
+            '        <div id="tidbokConnectStatus" class="mt-2 text-xs"></div>',
+            '      </div>',
+            '    </div>',
+            '    <div id="tidbokResultsSection" class="hidden">',
+            '      <div class="bg-gray-50 rounded-lg p-3 mb-3 flex flex-wrap items-center gap-3">',
+            '        <label class="text-sm font-medium text-gray-700">Period:</label>',
+            '        <input type="date" id="tidbokDateFrom" class="input-enhanced text-sm" style="padding:6px 10px;">',
+            '        <input type="date" id="tidbokDateTo" class="input-enhanced text-sm" style="padding:6px 10px;">',
+            '        <button type="button" id="tidbokAnalyzeBtn" class="text-sm px-4 py-1.5 rounded bg-purple-500 text-white hover:bg-purple-600 font-medium">🔍 Analysera</button>',
+            '        <span id="tidbokUidLabel" class="text-xs text-gray-500 ml-auto"></span>',
+            '      </div>',
+            '      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">',
+            '        <div class="bg-blue-50 border border-blue-200 rounded-lg p-3">',
+            '          <div class="flex items-center gap-2">',
+            '            <span style="font-size:16px;">🚗</span>',
+            '            <label class="text-sm font-medium text-gray-700">Fordon:</label>',
+            '            <select id="tidbokVehicleSelect" class="input-enhanced text-sm flex-1" style="padding:6px 10px;">',
+            '              <option value="">Auto-välj</option>',
+            '            </select>',
+            '          </div>',
+            '        </div>',
+            '        <div class="bg-purple-50 border border-purple-200 rounded-lg p-3 flex items-center gap-2">',
+            '          <input type="checkbox" id="tidbokSelectAll" style="width:16px;height:16px;cursor:pointer;">',
+            '          <label for="tidbokSelectAll" class="text-sm text-purple-800 font-medium cursor-pointer select-none">Välj alla som saknas</label>',
+            '        </div>',
+            '      </div>',
+            '      <div id="tidbokSummary" class="mb-3 hidden">',
+            '        <div class="flex flex-wrap gap-2 text-xs">',
+            '          <span id="summaryMissing" class="px-3 py-1 rounded-full bg-amber-100 text-amber-800 font-medium"></span>',
+            '          <span id="summaryRegistered" class="px-3 py-1 rounded-full bg-green-100 text-green-800 font-medium"></span>',
+            '          <span id="summarySelected" class="px-3 py-1 rounded-full bg-blue-100 text-blue-800 font-medium"></span>',
+            '        </div>',
+            '      </div>',
+            '      <div id="tidbokResultsContainer"></div>',
+            '      <div class="mt-4 pt-4 border-t flex flex-wrap justify-between items-center gap-3">',
+            '        <span id="tidbokGenStatus" class="text-sm text-gray-600"></span>',
+            '        <div class="flex gap-2">',
+            '          <button type="button" id="tidbokCancelGenBtn" class="px-5 py-2 text-sm bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg font-medium">Avbryt</button>',
+            '          <button type="button" id="tidbokGenerateBtn" class="px-5 py-2 text-sm btn-gradient-success font-medium disabled:opacity-50 disabled:cursor-not-allowed" disabled>✅ Generera valda</button>',
+            '        </div>',
+            '      </div>',
+            '    </div>',
+            '    <div class="mt-6 pt-4 border-t flex justify-end">',
+            '      <button type="button" onclick="closeModal(\'autoFillTidbokModal\')" class="px-5 py-2 text-sm bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg font-medium">Stäng</button>',
+            '    </div>',
+            '  </div>',
+            '</div>'
+        ].join('\n');
 
         document.body.insertAdjacentHTML('beforeend', html);
 
@@ -410,49 +394,60 @@
         document.getElementById('tidbokDisconnectBtn').addEventListener('click', onDisconnectClick);
         document.getElementById('tidbokAnalyzeBtn').addEventListener('click', analyze);
         document.getElementById('tidbokGenerateBtn').addEventListener('click', generateSelected);
-        document.getElementById('tidbokCancelGenBtn').addEventListener('click', () =>
-            closeModal('autoFillTidbokModal'));
-        document.getElementById('tidbokSelectAll').addEventListener('change', (e) => {
+        document.getElementById('tidbokCancelGenBtn').addEventListener('click', function () {
+            closeModal('autoFillTidbokModal');
+        });
+        document.getElementById('tidbokSelectAll').addEventListener('change', function (e) {
             const checked = e.target.checked;
-            document.querySelectorAll('.row-checkbox:not(:disabled)').forEach(cb => {
+            document.querySelectorAll('.row-checkbox:not(:disabled)').forEach(function (cb) {
                 cb.checked = checked;
                 updateRowVisual(cb.closest('tr'), checked);
             });
             updateGenerateBtn();
         });
 
-        ['tidbokEmailInput', 'tidbokPasswordInput'].forEach(id => {
-            document.getElementById(id).addEventListener('keydown', e => {
+        const rememberCb = document.getElementById('tidbokRememberMe');
+        rememberCb.checked = rememberEnabled();
+        rememberCb.addEventListener('change', function () {
+            setRemember(this.checked);
+            moveStorageToCurrent();
+            log('Remember me:', this.checked ? 'ON' : 'OFF');
+        });
+
+        ['tidbokEmailInput', 'tidbokPasswordInput'].forEach(function (id) {
+            document.getElementById(id).addEventListener('keydown', function (e) {
                 if (e.key === 'Enter') { e.preventDefault(); onConnectClick(); }
             });
         });
     }
 
-    // ══════════════════════════════════════════════════════════
-    // 8) MODAL HANDLERS
-    // ══════════════════════════════════════════════════════════
     function openAutoModal() {
         document.getElementById('autoFillTidbokModal').style.display = 'block';
         document.body.style.overflow = 'hidden';
 
+        const rememberCb = document.getElementById('tidbokRememberMe');
+        if (rememberCb) rememberCb.checked = rememberEnabled();
+
         const emailInput = document.getElementById('tidbokEmailInput');
         if (!emailInput.value) {
-            emailInput.value = sessionStorage.getItem(SK_EMAIL)
-                || (currentUser && currentUser.email) || '';
+            emailInput.value = getStored(SK_EMAIL) || (currentUser && currentUser.email) || '';
         }
 
         if (authenticated && tidbokUid) {
             showResultsPanel();
         } else {
-            const ce = sessionStorage.getItem(SK_EMAIL);
-            const cp = sessionStorage.getItem(SK_PASS);
-            if (ce && cp) attemptSignIn(ce, cp);
+            const ce = getStored(SK_EMAIL);
+            const cp = getStored(SK_PASS);
+            if (ce && cp) {
+                log('Auto-inloggning från cache…');
+                attemptSignIn(ce, cp);
+            }
         }
     }
 
     async function onConnectClick() {
         const email = document.getElementById('tidbokEmailInput').value.trim();
-        const pass  = document.getElementById('tidbokPasswordInput').value;
+        const pass = document.getElementById('tidbokPasswordInput').value;
         if (!email || !pass) {
             setConnectStatus('Ange både e-post och lösenord', '#ef4444');
             return;
@@ -474,12 +469,9 @@
             showResultsPanel();
         } catch (e) {
             let msg = e.message || 'Inloggning misslyckades';
-            if (e.code === 'auth/wrong-password' || e.code === 'auth/invalid-credential')
-                msg = 'Fel lösenord.';
-            else if (e.code === 'auth/user-not-found')
-                msg = 'Ingen användare med den e-posten.';
-            else if (e.code === 'auth/too-many-requests')
-                msg = 'För många försök. Vänta en stund.';
+            if (e.code === 'auth/wrong-password' || e.code === 'auth/invalid-credential') msg = 'Fel lösenord.';
+            else if (e.code === 'auth/user-not-found') msg = 'Ingen användare med den e-posten.';
+            else if (e.code === 'auth/too-many-requests') msg = 'För många försök. Vänta en stund.';
             setConnectStatus('✗ ' + msg, '#ef4444');
         } finally {
             btn.disabled = false;
@@ -506,84 +498,67 @@
         document.getElementById('tidbokSetupSection').classList.add('hidden');
         document.getElementById('tidbokResultsSection').classList.remove('hidden');
         document.getElementById('tidbokDisconnectBtn').classList.remove('hidden');
-        document.getElementById('tidbokUidLabel').textContent =
-            `Tidbok-ID: ${tidbokUid.substring(0, 8)}…`;
+        document.getElementById('tidbokUidLabel').textContent = 'Tidbok-ID: ' + tidbokUid.substring(0, 8) + '…';
 
-        // Default period: today
         const today = new Date().toISOString().split('T')[0];
         const fromInput = document.getElementById('tidbokDateFrom');
-        const toInput   = document.getElementById('tidbokDateTo');
+        const toInput = document.getElementById('tidbokDateTo');
         if (!fromInput.value) fromInput.value = today;
-        if (!toInput.value)   toInput.value   = today;
+        if (!toInput.value) toInput.value = today;
 
-        // Populate vehicle select
         const vSelect = document.getElementById('tidbokVehicleSelect');
         const vList = await ensureVehiclesLoaded();
         vSelect.innerHTML = '<option value="">Auto-välj</option>';
-        vList.forEach(v => {
+        vList.forEach(function (v) {
             const opt = document.createElement('option');
             opt.value = v.regnr;
             opt.textContent = v.regnr;
             vSelect.appendChild(opt);
         });
 
-        // Auto-analyze
         analyze();
     }
 
-    // ══════════════════════════════════════════════════════════
-    // 9) ANALYZE — Comparar Tidbok vs Körjournal
-    // ══════════════════════════════════════════════════════════
     async function analyze() {
         const container = document.getElementById('tidbokResultsContainer');
-        container.innerHTML = `
-            <div class="text-center py-6 text-gray-500">
-                <div class="loading" style="border-top-color:#8b5cf6;display:inline-block;"></div>
-                Analyserar Tidbok mot körjournal…
-            </div>`;
+        container.innerHTML = '<div class="text-center py-6 text-gray-500"><div class="loading" style="border-top-color:#8b5cf6;display:inline-block;"></div> Analyserar Tidbok mot körjournal…</div>';
 
         try {
             const from = document.getElementById('tidbokDateFrom').value;
-            const to   = document.getElementById('tidbokDateTo').value;
+            const to = document.getElementById('tidbokDateTo').value;
 
-            // 1) Tidbok records
             const tidbokData = await fetchTidbokData(tidbokUid, from, to);
-
-            // 2) Körjournal: proyectos + trips del usuario actual en el período
             const kjProjects = await ensureProjectsLoaded();
-            const kjTrips    = await ensureTripsLoaded();
-            const uid        = currentUser ? currentUser.uid : null;
+            const kjTrips = await ensureTripsLoaded();
+            const uid = currentUser ? currentUser.uid : null;
 
-            const myTrips = kjTrips.filter(t => {
+            const myTrips = kjTrips.filter(function (t) {
                 if (!t.datum) return false;
                 if (uid && t.created_by_uid && t.created_by_uid !== uid) return false;
                 const d = t.datum.split('T')[0];
                 return d >= from && d <= to;
             });
 
-            // 3) Lookup code → name
             const codeToName = {};
-            kjProjects.forEach(p => { codeToName[p.code] = p.name; });
+            kjProjects.forEach(function (p) { codeToName[p.code] = p.name; });
 
-            // 4) Agrupar Tidbok por fecha + proyecto
             const groups = new Map();
-            tidbokData.records.forEach(rec => {
-                const key = `${rec.date}_${rec.projectId || 'none'}`;
+            tidbokData.records.forEach(function (rec) {
+                const key = rec.date + '_' + (rec.projectId || 'none');
                 if (!groups.has(key)) {
                     groups.set(key, {
                         date: rec.date,
                         tidbokProject: rec.project,
                         company: rec.company,
                         notes: [],
-                        kjMatch: null,      // proyecto Körjournal que coincide
-                        kjTrip: null,       // viaje ya existente
+                        kjMatch: null,
+                        kjTrip: null,
                         matchScore: 0
                     });
                 }
                 if (rec.notes) groups.get(key).notes.push(rec.notes);
             });
 
-            // 5) Para cada grupo: buscar match de proyecto + viaje existente
             for (const group of groups.values()) {
                 if (group.tidbokProject) {
                     const m = findMatchingKorjournalProject(group.tidbokProject, kjProjects);
@@ -593,9 +568,8 @@
                     }
                 }
 
-                // ¿Ya existe un viaje ese día con ese proyecto?
                 if (group.kjMatch) {
-                    const existing = myTrips.find(t => {
+                    const existing = myTrips.find(function (t) {
                         const sameDay = t.datum.split('T')[0] === group.date;
                         if (!sameDay) return false;
                         const tripProjName = codeToName[t.projekt];
@@ -606,21 +580,15 @@
                 }
             }
 
-            // 6) Construir array de filas
-            analysisRows = Array.from(groups.values()).sort((a, b) => {
-                // Missing primero
+            analysisRows = Array.from(groups.values()).sort(function (a, b) {
                 if (!!a.kjTrip !== !!b.kjTrip) return a.kjTrip ? 1 : -1;
                 return new Date(b.date) - new Date(a.date);
             });
 
             renderAnalysisTable();
-
         } catch (e) {
             err('Analyze:', e);
-            container.innerHTML = `
-                <div class="text-center py-6 text-red-500">
-                    <p>Fel vid analys: ${escapeHtml(e.message)}</p>
-                </div>`;
+            container.innerHTML = '<div class="text-center py-6 text-red-500"><p>Fel vid analys: ' + escapeHtml(e.message) + '</p></div>';
         }
     }
 
@@ -629,97 +597,65 @@
         const summary = document.getElementById('tidbokSummary');
 
         if (!analysisRows.length) {
-            container.innerHTML = `
-                <div class="text-center py-8 text-gray-500">
-                    <p class="text-lg">Inga Tidbok-poster i vald period.</p>
-                </div>`;
+            container.innerHTML = '<div class="text-center py-8 text-gray-500"><p class="text-lg">Inga Tidbok-poster i vald period.</p></div>';
             summary.classList.add('hidden');
             updateGenerateBtn();
             return;
         }
 
-        const missingCount = analysisRows.filter(r => !r.kjTrip).length;
+        const missingCount = analysisRows.filter(function (r) { return !r.kjTrip; }).length;
         const registeredCount = analysisRows.length - missingCount;
 
-        // Summary
         summary.classList.remove('hidden');
-        document.getElementById('summaryMissing').textContent = `⚠️ ${missingCount} saknas`;
-        document.getElementById('summaryRegistered').textContent = `✅ ${registeredCount} redan registrerade`;
-        document.getElementById('summarySelected').textContent = `☑️ 0 valda`;
+        document.getElementById('summaryMissing').textContent = '⚠️ ' + missingCount + ' saknas';
+        document.getElementById('summaryRegistered').textContent = '✅ ' + registeredCount + ' redan registrerade';
+        document.getElementById('summarySelected').textContent = '☑️ 0 valda';
 
-        let html = `
-        <div class="overflow-x-auto border rounded-lg">
-            <table class="min-w-full text-sm">
-                <thead class="bg-gray-100">
-                    <tr>
-                        <th class="px-2 py-2 w-8"></th>
-                        <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Datum</th>
-                        <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Tidbok-projekt</th>
-                        <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Körjournal-status</th>
-                        <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Info</th>
-                    </tr>
-                </thead>
-                <tbody>`;
+        let html = '<div class="overflow-x-auto border rounded-lg"><table class="min-w-full text-sm">';
+        html += '<thead class="bg-gray-100"><tr>';
+        html += '<th class="px-2 py-2 w-8"></th>';
+        html += '<th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Datum</th>';
+        html += '<th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Tidbok-projekt</th>';
+        html += '<th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Körjournal-status</th>';
+        html += '<th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Info</th>';
+        html += '</tr></thead><tbody>';
 
-        analysisRows.forEach((row, idx) => {
+        analysisRows.forEach(function (row, idx) {
             const dateStr = new Date(row.date + 'T12:00:00').toLocaleDateString('sv-SE');
-            const projName = row.tidbokProject?.name || '(utan projekt)';
-            const companyName = row.company?.name || '';
+            const projName = row.tidbokProject ? row.tidbokProject.name : '(utan projekt)';
+            const companyName = row.company ? row.company.name : '';
             const isRegistered = !!row.kjTrip;
 
             const checkboxCell = isRegistered
-                ? `<td class="px-2 py-2 text-center"><span class="text-green-600">✅</span></td>`
-                : `<td class="px-2 py-2 text-center">
-                       <input type="checkbox" class="row-checkbox" data-idx="${idx}"
-                              style="width:18px;height:18px;cursor:pointer;">
-                   </td>`;
+                ? '<td class="px-2 py-2 text-center"><span class="text-green-600">✅</span></td>'
+                : '<td class="px-2 py-2 text-center"><input type="checkbox" class="row-checkbox" data-idx="' + idx + '" style="width:18px;height:18px;cursor:pointer;"></td>';
 
             let kjCell = '';
             if (isRegistered) {
                 const trip = row.kjTrip;
-                kjCell = `
-                    <div class="text-xs">
-                        <div class="font-medium text-green-700">✓ Redan registrerad</div>
-                        <div class="text-gray-600">${escapeHtml(trip.bil || '')} · ${trip.reslangd || 0} km</div>
-                    </div>`;
+                kjCell = '<div class="text-xs"><div class="font-medium text-green-700">✓ Redan registrerad</div><div class="text-gray-600">' + escapeHtml(trip.bil || '') + ' · ' + (trip.reslangd || 0) + ' km</div></div>';
             } else if (row.kjMatch) {
-                kjCell = `
-                    <div class="text-xs">
-                        <div class="font-medium text-amber-700">⚠️ Saknas – matchar Körjournal</div>
-                        <div class="text-gray-600">${escapeHtml(row.kjMatch.code)} - ${escapeHtml(row.kjMatch.name)}</div>
-                        <div class="text-gray-400">(matchning ${Math.round(row.matchScore * 100)}%)</div>
-                    </div>`;
+                kjCell = '<div class="text-xs"><div class="font-medium text-amber-700">⚠️ Saknas – matchar Körjournal</div><div class="text-gray-600">' + escapeHtml(row.kjMatch.code) + ' - ' + escapeHtml(row.kjMatch.name) + '</div><div class="text-gray-400">(matchning ' + Math.round(row.matchScore * 100) + '%)</div></div>';
             } else {
-                kjCell = `
-                    <div class="text-xs">
-                        <div class="font-medium text-red-600">✗ Saknas – ingen matchning</div>
-                        <div class="text-gray-500">Skapa projektet i Körjournal först</div>
-                    </div>`;
+                kjCell = '<div class="text-xs"><div class="font-medium text-red-600">✗ Saknas – ingen matchning</div><div class="text-gray-500">Skapa projektet i Körjournal först</div></div>';
             }
 
             const notes = row.notes.join(' · ').substring(0, 80);
 
-            html += `
-                <tr class="border-b hover:bg-gray-50 ${isRegistered ? 'bg-green-50/30' : ''}">
-                    ${checkboxCell}
-                    <td class="px-3 py-2 text-gray-700 whitespace-nowrap">${dateStr}</td>
-                    <td class="px-3 py-2">
-                        <div class="text-gray-800 font-medium text-xs">${escapeHtml(projName)}</div>
-                        ${companyName ? `<div class="text-xs text-gray-400">${escapeHtml(companyName)}</div>` : ''}
-                    </td>
-                    <td class="px-3 py-2">${kjCell}</td>
-                    <td class="px-3 py-2 text-xs text-gray-500 italic max-w-xs">
-                        ${notes ? escapeHtml(notes) + (row.notes.join('').length > 80 ? '…' : '') : ''}
-                    </td>
-                </tr>`;
+            html += '<tr class="border-b hover:bg-gray-50 ' + (isRegistered ? 'bg-green-50/30' : '') + '">';
+            html += checkboxCell;
+            html += '<td class="px-3 py-2 text-gray-700 whitespace-nowrap">' + dateStr + '</td>';
+            html += '<td class="px-3 py-2"><div class="text-gray-800 font-medium text-xs">' + escapeHtml(projName) + '</div>' + (companyName ? '<div class="text-xs text-gray-400">' + escapeHtml(companyName) + '</div>' : '') + '</td>';
+            html += '<td class="px-3 py-2">' + kjCell + '</td>';
+            html += '<td class="px-3 py-2 text-xs text-gray-500 italic max-w-xs">' + (notes ? escapeHtml(notes) + (row.notes.join('').length > 80 ? '…' : '') : '') + '</td>';
+            html += '</tr>';
         });
 
         html += '</tbody></table></div>';
         container.innerHTML = html;
 
-        // Wire up checkbox events
-        container.querySelectorAll('.row-checkbox').forEach(cb => {
-            cb.addEventListener('change', () => {
+        container.querySelectorAll('.row-checkbox').forEach(function (cb) {
+            cb.addEventListener('change', function () {
                 updateRowVisual(cb.closest('tr'), cb.checked);
                 updateGenerateBtn();
             });
@@ -735,31 +671,26 @@
 
     function updateGenerateBtn() {
         const checkboxes = document.querySelectorAll('.row-checkbox:not(:disabled)');
-        const selected = Array.from(checkboxes).filter(cb => cb.checked).length;
+        const selected = Array.from(checkboxes).filter(function (cb) { return cb.checked; }).length;
 
         const btn = document.getElementById('tidbokGenerateBtn');
         btn.disabled = selected === 0;
-        btn.textContent = selected > 0
-            ? `✅ Generera ${selected} resa(-or)`
-            : '✅ Generera valda';
+        btn.textContent = selected > 0 ? '✅ Generera ' + selected + ' resa(-or)' : '✅ Generera valda';
 
         const summarySelected = document.getElementById('summarySelected');
-        if (summarySelected) summarySelected.textContent = `☑️ ${selected} valda`;
+        if (summarySelected) summarySelected.textContent = '☑️ ' + selected + ' valda';
 
         const status = document.getElementById('tidbokGenStatus');
         if (status) {
             status.textContent = selected > 0
-                ? `${selected} resa(-or) markerade för generering`
+                ? selected + ' resa(-or) markerade för generering'
                 : 'Markera raderna du vill generera';
         }
     }
 
-    // ══════════════════════════════════════════════════════════
-    // 10) GENERATE — Crear las resas seleccionadas
-    // ══════════════════════════════════════════════════════════
     async function generateSelected() {
         const selectedIdx = Array.from(document.querySelectorAll('.row-checkbox:checked'))
-            .map(cb => parseInt(cb.dataset.idx, 10));
+            .map(function (cb) { return parseInt(cb.dataset.idx, 10); });
 
         if (!selectedIdx.length) return;
 
@@ -770,7 +701,6 @@
         const vSelect = document.getElementById('tidbokVehicleSelect');
         let chosenVehicle = vSelect.value;
 
-        // Auto-pick first vehicle if not selected
         if (!chosenVehicle) {
             const vList = await ensureVehiclesLoaded();
             if (!vList.length) {
@@ -782,44 +712,39 @@
             chosenVehicle = vList[0].regnr;
         }
 
-        log('🚀 Genererar', selectedIdx.length, 'resor med fordon', chosenVehicle);
+        log('Genererar', selectedIdx.length, 'resor med fordon', chosenVehicle);
 
         let created = 0;
-        let failed = [];
+        const failed = [];
 
-        // KM running value
         let currentKm = await getLastKmForVehicle(chosenVehicle);
         const uid = currentUser ? currentUser.uid : null;
         const email = currentUser ? currentUser.email : 'system';
 
-        // Sort by date ascending so KM increments naturally
         const rowsToGen = selectedIdx
-            .map(i => analysisRows[i])
-            .filter(r => !r.kjTrip) // safety
-            .sort((a, b) => new Date(a.date) - new Date(b.date));
+            .map(function (i) { return analysisRows[i]; })
+            .filter(function (r) { return !r.kjTrip; })
+            .sort(function (a, b) { return new Date(a.date) - new Date(b.date); });
 
         for (const row of rowsToGen) {
             if (!row.kjMatch) {
-                failed.push(`${row.date} (inget Körjournal-projekt)`);
+                failed.push(row.date + ' (inget Körjournal-projekt)');
                 continue;
             }
 
-            // Find last trip as template
             const template = await getLastTripForProject(row.kjMatch, chosenVehicle);
 
-            // Resolve reslängd
             let reslangd = null;
             if (template && template.reslangd > 0) reslangd = template.reslangd;
-            else reslangd = 10; // fallback
+            else reslangd = 10;
 
-            // Resolve addresses
-            const startAddr  = template ? template.start_adress : '';
-            const syfteAddr  = template ? template.syfte_adress : '';
-            const slutAddr   = template ? template.slut_adress  : '';
-            const syfteText  = (template && template.syfte_text) || 'Mätkonsultuppdrag';
+            const startAddr = template ? template.start_adress : '';
+            const syfteAddr = template ? template.syfte_adress : '';
+            const slutAddr = template ? template.slut_adress : '';
+            const syfteText = (template && template.syfte_text) || 'Mätkonsultuppdrag';
 
             const kmStart = currentKm;
-            const kmStop  = kmStart + reslangd;
+            const kmStop = kmStart + reslangd;
 
             const tripData = {
                 datum: new Date(row.date + 'T12:00:00').toISOString(),
@@ -831,7 +756,7 @@
                 slut_adress: slutAddr,
                 syfte_text: syfteText,
                 projekt: row.kjMatch.code,
-                projektNamn: row.kjMatch.name, // bonus: guardar nombre también
+                projektNamn: row.kjMatch.name,
                 bil: chosenVehicle,
                 created_by: email,
                 created_at: new Date().toISOString(),
@@ -842,18 +767,17 @@
                 await database.ref('trips').push(tripData);
                 currentKm = kmStop;
                 created++;
-                log(`   ✓ ${row.date}: ${kmStart}→${kmStop} (${reslangd} km)`);
+                log('  ✓ ' + row.date + ': ' + kmStart + '→' + kmStop + ' (' + reslangd + ' km)');
             } catch (e) {
                 err('Fel vid skapande:', e);
-                failed.push(`${row.date} (${e.message})`);
+                failed.push(row.date + ' (' + e.message + ')');
             }
         }
 
-        // Update vehicle last_km
         if (created > 0 && chosenVehicle) {
             try {
                 const vList = await ensureVehiclesLoaded();
-                const v = vList.find(x => x.regnr === chosenVehicle);
+                const v = vList.find(function (x) { return x.regnr === chosenVehicle; });
                 if (v) {
                     await database.ref('vehicles/' + v.id).update({
                         last_km: currentKm,
@@ -864,89 +788,72 @@
             } catch (e) { warn('last_km update:', e.message); }
         }
 
-        // Call reconcile if available
         if (created > 0 && typeof reconcileVehicleTrips === 'function') {
-            try { await reconcileVehicleTrips(chosenVehicle); } catch (e) { /* noop */ }
+            try { await reconcileVehicleTrips(chosenVehicle); } catch (e) { }
         }
 
-        // Refresh global lists
         if (typeof loadTrips === 'function') loadTrips();
         if (typeof loadVehicles === 'function') loadVehicles();
 
-        // Feedback
         if (created > 0 && failed.length === 0) {
-            showReslangdAlert(`✅ ${created} resa(-or) skapade för ${chosenVehicle}`, 'success');
+            showReslangdAlert('✅ ' + created + ' resa(-or) skapade för ' + chosenVehicle, 'success');
             closeModal('autoFillTidbokModal');
         } else if (created > 0) {
-            showReslangdAlert(
-                `⚠️ ${created} skapade, ${failed.length} misslyckades:\n${failed.join('\n')}`,
-                'error'
-            );
+            showReslangdAlert('⚠️ ' + created + ' skapade, ' + failed.length + ' misslyckades:\n' + failed.join('\n'), 'error');
             btn.disabled = false;
             updateGenerateBtn();
         } else {
-            showReslangdAlert(`❌ Inga resor skapades:\n${failed.join('\n')}`, 'error');
+            showReslangdAlert('❌ Inga resor skapades:\n' + failed.join('\n'), 'error');
             btn.disabled = false;
             updateGenerateBtn();
         }
     }
 
-    // ══════════════════════════════════════════════════════════
-    // 11) UTILS
-    // ══════════════════════════════════════════════════════════
     function escapeHtml(s) {
-        return String(s || '').replace(/[&<>"']/g, c => ({
-            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-        }[c]));
+        return String(s || '').replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
     }
 
     function showReslangdAlert(message, type) {
         const el = document.createElement('div');
-        el.className = `alert alert-${type === 'error' ? 'error' : 'success'}`;
-        el.style.cssText = `
-            position: fixed; top: 20px; right: 20px;
-            z-index: 10000; max-width: 480px;
-            box-shadow: 0 10px 25px rgba(0,0,0,0.15);
-            white-space: pre-line; line-height: 1.5;
-        `;
+        el.className = 'alert alert-' + (type === 'error' ? 'error' : 'success');
+        el.style.cssText = 'position: fixed; top: 20px; right: 20px; z-index: 10000; max-width: 480px; box-shadow: 0 10px 25px rgba(0,0,0,0.15); white-space: pre-line; line-height: 1.5;';
         el.textContent = message;
         document.body.appendChild(el);
-        setTimeout(() => {
+        setTimeout(function () {
             el.style.transition = 'opacity 0.3s';
             el.style.opacity = '0';
-            setTimeout(() => el.remove(), 300);
+            setTimeout(function () { el.remove(); }, 300);
         }, 6000);
     }
 
-    // ══════════════════════════════════════════════════════════
-    // 12) INIT
-    // ══════════════════════════════════════════════════════════
     function init() {
         log('Initierar…');
         if (!initTidbokFirebase()) { warn('Avbryter'); return; }
         if (typeof auth === 'undefined') return setTimeout(init, 1000);
 
-        auth.onAuthStateChanged(user => {
+        auth.onAuthStateChanged(function (user) {
             if (!user) return;
             log('Användare:', user.email);
 
-            setTimeout(() => {
+            setTimeout(function () {
                 insertButton();
                 insertModal();
 
-                const ce = sessionStorage.getItem(SK_EMAIL);
-                const cp = sessionStorage.getItem(SK_PASS);
+                const ce = getStored(SK_EMAIL);
+                const cp = getStored(SK_PASS);
                 if (ce && cp && !authenticated) {
                     tidbokAuth.signInWithEmailAndPassword(ce, cp)
-                        .then(cred => {
+                        .then(function (cred) {
                             tidbokUid = cred.user.uid;
                             authenticated = true;
                             log('✓ Auto-inloggad på Tidbok');
                         })
-                        .catch(() => {
-                            sessionStorage.removeItem(SK_EMAIL);
-                            sessionStorage.removeItem(SK_PASS);
-                            sessionStorage.removeItem(SK_UID);
+                        .catch(function () {
+                            removeStored(SK_EMAIL);
+                            removeStored(SK_PASS);
+                            removeStored(SK_UID);
                         });
                 }
             }, 800);
@@ -954,27 +861,38 @@
     }
 
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', () => setTimeout(init, 300));
+        document.addEventListener('DOMContentLoaded', function () { setTimeout(init, 300); });
     } else {
         setTimeout(init, 500);
     }
 
-    // ══════════════════════════════════════════════════════════
-    // 13) API
-    // ══════════════════════════════════════════════════════════
     window.ReslangdAutomatik = {
         open: openAutoModal,
-        getUid: () => tidbokUid,
-        isAuthenticated: () => authenticated,
+        getUid: function () { return tidbokUid; },
+        isAuthenticated: function () { return authenticated; },
         signOut: signOutFromTidbok,
-        getAnalysis: () => analysisRows,
-        debug: async () => {
+        getAnalysis: function () { return analysisRows; },
+        isRememberEnabled: function () { return rememberEnabled(); },
+        clearCache: function () {
+            removeStored(SK_EMAIL);
+            removeStored(SK_PASS);
+            removeStored(SK_UID);
+            signOutFromTidbok();
+            log('Cache rensad manuellt');
+        },
+        debug: async function () {
             const p = await ensureProjectsLoaded();
             const t = await ensureTripsLoaded();
             const v = await ensureVehiclesLoaded();
             const r = {
                 tidbok: { uid: tidbokUid, auth: authenticated },
                 counts: { projects: p.length, trips: t.length, vehicles: v.length },
+                remember: rememberEnabled(),
+                storage: {
+                    email: !!getStored(SK_EMAIL),
+                    pass: !!getStored(SK_PASS),
+                    uid: !!getStored(SK_UID)
+                },
                 currentUser: currentUser ? { uid: currentUser.uid, email: currentUser.email } : null
             };
             console.log(r);
