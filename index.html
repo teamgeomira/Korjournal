@@ -4,7 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     <title>Körjournal - Team Geomira AB</title>
-    <link rel="icon" href="faviconk.png" type="image/png">
+    <meta name="description" content="Körjournal – fordonsbaserad reseregistrering för Team Geomira AB.">
+    <meta name="theme-color" content="#7030a0">
+    <link rel="icon" href="assets/icon-32.png" sizes="32x32" type="image/png">
+    <link rel="apple-touch-icon" href="assets/icon-192.png">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/inter@5.0.18/400.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/inter@5.0.18/500.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/inter@5.0.18/600.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/inter@5.0.18/700.css">
 
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
@@ -17,16 +24,17 @@
             theme: {
                 extend: {
                     colors: {
-                        primary: '#3B82F6',
-                        secondary: '#1E40AF',
+                        primary: '#7030a0',
+                        secondary: '#4c1f6e',
                         accent: '#10B981',
                         warning: '#F59E0B',
                         danger: '#EF4444',
                         success: '#10B981',
-                        info: '#8B5CF6',
+                        info: '#6f74b7',
                         light: '#F9FAFB',
                         dark: '#1F2937'
                     },
+                    fontFamily: { sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Arial', 'sans-serif'] },
                     fontSize: {
                         'xxs': '0.625rem',
                     },
@@ -578,8 +586,9 @@
             height: auto !important;
         }
     </style>
+    <link rel="stylesheet" href="css/kj-theme.css?v=2.0.0">
 </head>
-<body class="bg-gradient-to-br from-gray-50 to-blue-50 min-h-screen">
+<body class="min-h-screen kj">
     <a href="https://teamgeomira.github.io/Tidbok/" class="btn-flotante" title="Tillbaka till startsidan">
         <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
@@ -602,11 +611,11 @@
         <div class="modal-content login">
             <div class="logo-container">
                 <div class="logo-icon">
-                    <img src="icon-192.png" alt="Team Geomira Logo">
+                    <img src="assets/geomira-mark.png" alt="Team Geomira">
                 </div>
                 <div class="text-center">
                     <h2 class="text-2xl font-bold text-gray-800">Körjournal</h2>
-                    <p class="text-gray-600 mt-1">Team Geomira AB</p>
+                    <p class="text-gray-600 mt-1">Team Geomira AB · Kvalitet · Samarbete · Ansvar</p>
                 </div>
             </div>
             
@@ -950,27 +959,52 @@
 
     <div id="mainApp" class="hidden">
         <div class="container mx-auto px-4 py-6">
-            <header class="bg-gradient-to-r from-primary to-secondary shadow-lg rounded-2xl p-6 mb-8 text-white">
-                <div class="flex flex-col md:flex-row justify-between items-center">
-                    <div class="mb-4 md:mb-0">
-                        <h1 class="text-2xl md:text-3xl font-bold">Körjournal - Team Geomira AB</h1>
-                        <p class="text-blue-100 mt-1">Fordonsbaserad reseregistrering</p>
+            <header class="kj-topbar">
+                <a class="kj-brand" href="./">
+                    <img src="assets/geomira-mark.png" alt="">
+                    <div>
+                        <div class="kj-brand-name">Kör<b>journal</b></div>
+                        <div class="kj-brand-sub">Team Geomira AB</div>
                     </div>
-                    <div class="flex flex-col md:flex-row items-center gap-4">
-                        <div class="flex items-center bg-white/20 backdrop-blur-sm rounded-lg px-4 py-2">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                            </svg>
-                            <span id="userName" class="font-medium"></span>
-                        </div>
-                        <button onclick="openConfigModal()" class="px-4 py-2 text-sm bg-white/30 hover:bg-white/40 text-white rounded-lg font-medium backdrop-blur-sm transition-colors">Konfiguration</button>
-                        <button onclick="logoutUser()" class="px-4 py-2 text-sm bg-red-500 hover:bg-red-600 text-white rounded-lg font-medium transition-colors">Logga ut</button>
+                </a>
+                <nav class="kj-apps" aria-label="Geomira-appar">
+                    <a href="https://teamgeomira.github.io/Tidbok/" target="_blank" rel="noopener">Tidbok</a>
+                    <a href="https://teamgeomira.github.io/mf/" target="_blank" rel="noopener">MF Underlag</a>
+                    <a href="https://teamgeomira.github.io/Franvarorapport/" target="_blank" rel="noopener">SkolaRaport</a>
+                    <a href="helpK.html">Hjälp</a>
+                </nav>
+                <div class="kj-actions">
+                    <div class="kj-user" title="Inloggad">
+                        <span class="kj-avatar" id="kjAvatar">?</span>
+                        <span id="userName" class="kj-user-name"></span>
                     </div>
+                    <button onclick="openConfigModal()" class="kj-btn kj-btn-outline" title="Fordon, projekt och adresser">
+                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                        <span class="kj-hide-sm">Konfiguration</span>
+                    </button>
+                    <button onclick="logoutUser()" class="kj-btn kj-btn-ghost-danger" title="Logga ut">
+                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
+                        <span class="kj-hide-sm">Logga ut</span>
+                    </button>
                 </div>
             </header>
 
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-                <div class="stat-card">
+            <div class="kj-page-head">
+                <div>
+                    <div class="kj-eyebrow">Fordonsbaserad reseregistrering</div>
+                    <h1 class="kj-title" id="kjGreeting">Körjournal</h1>
+                    <div class="kj-date" id="kjDate"></div>
+                </div>
+                <div class="kj-head-actions">
+                    <a href="#tripForm" class="kj-btn kj-btn-primary" onclick="setTimeout(function(){var d=document.getElementById('datum'); if(d) d.focus();},300)">
+                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+                        Ny resa
+                    </a>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8 kj-stats">
+                <div class="stat-card kj-s1">
                     <div class="flex items-center">
                         <div class="p-3 rounded-lg bg-blue-100 mr-4">
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -983,7 +1017,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="stat-card">
+                <div class="stat-card kj-s2">
                     <div class="flex items-center">
                         <div class="p-3 rounded-lg bg-green-100 mr-4">
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -996,7 +1030,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="stat-card">
+                <div class="stat-card kj-s3">
                     <div class="flex items-center">
                         <div class="p-3 rounded-lg bg-purple-100 mr-4">
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-purple-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1026,7 +1060,7 @@
             </div>
 
             <div class="stat-card mb-8">
-                <h2 class="text-xl font-semibold text-gray-800 mb-6">Registrera resa</h2>
+                <h2 class="kj-card-title mb-6"><span class="kj-ico">🚗</span>Registrera resa</h2>
                 
                 <!-- Interruptor para cambiar el modo de entrada -->
                 <div class="input-mode-toggle mb-6">
@@ -1186,6 +1220,7 @@
             </div>
 
             <div class="stat-card mb-8">
+                <h2 class="kj-card-title mb-5"><span class="kj-ico">🔎</span>Filter och export</h2>
                 <div class="grid grid-cols-1 md:grid-cols-5 gap-4 mb-6">
                     <div>
                         <label for="monthFilter" class="block text-sm font-medium text-gray-700 mb-2">Månad</label>
@@ -1247,7 +1282,7 @@
             <div class="stat-card">
                 <div class="collapsible-section">
                     <div class="collapsible-header" id="tripsSectionHeader">
-                        <h2 class="text-xl font-semibold text-gray-800">Registrerade resor</h2>
+                        <h2 class="kj-card-title"><span class="kj-ico">📒</span>Registrerade resor</h2>
                         <span class="collapsible-chevron">
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
@@ -1269,6 +1304,10 @@
                     </div>
                 </div>
             </div>
+            <footer class="kj-footer">
+                <span>© <span id="kjYear"></span> Team Geomira AB · Körjournal v2.0</span>
+                <span><a href="helpK.html">Hjälp och manual</a> · <a href="https://geomira.se/" target="_blank" rel="noopener">geomira.se</a></span>
+            </footer>
         </div>
     </div>
 
@@ -1283,6 +1322,11 @@
             messagingSenderId: "720242828475",
             appId: "1:720242828475:web:7c5f7d3e1c34d1c9d7a8d4"
         };
+
+        // Säkerhet: escapa text innan den sätts i innerHTML
+        function kjEsc(v) {
+            return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
 
         // Initialize Firebase
         firebase.initializeApp(firebaseConfig);
@@ -1493,6 +1537,7 @@
                 if (user) {
                     currentUser = user;
                     document.getElementById('userName').textContent = user.email;
+                    kjRenderHead(user);
                     document.getElementById('loginModal').style.display = 'none';
                     document.getElementById('mainApp').classList.remove('hidden');
                     loadUserDefaults();
@@ -1508,6 +1553,21 @@
                     document.getElementById('mainApp').classList.add('hidden');
                 }
             });
+        }
+
+        // Sidhuvud: hälsning, datum, avatar
+        function kjRenderHead(user) {
+            try {
+                const email = (user && user.email) || '';
+                const raw = (user && user.displayName) || email.split('@')[0] || '';
+                const first = raw.split(/[ ._-]/)[0];
+                const name = first ? first.charAt(0).toUpperCase() + first.slice(1) : '';
+                const g = document.getElementById('kjGreeting'); if (g) g.textContent = name ? 'Hej, ' + name : 'Körjournal';
+                const a = document.getElementById('kjAvatar'); if (a) a.textContent = (name || email || '?').charAt(0).toUpperCase();
+                const d = document.getElementById('kjDate');
+                if (d) { const t = new Date().toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Stockholm' }); d.textContent = t.charAt(0).toUpperCase() + t.slice(1); }
+                const y = document.getElementById('kjYear'); if (y) y.textContent = new Date().getFullYear();
+            } catch (e) {}
         }
 
         // Set current date in Sweden timezone
@@ -3395,7 +3455,7 @@
             Object.keys(tripsByVehicle).sort().forEach(vehicleReg => {
                 const vehicleTrips = tripsByVehicle[vehicleReg];
                 const vehicle = vehicles.find(v => v.regnr === vehicleReg);
-                const vehicleName = vehicle ? `${vehicle.regnr} (${vehicle.brand} ${vehicle.model})` : vehicleReg;
+                const vehicleName = kjEsc(vehicle ? `${vehicle.regnr} (${vehicle.brand} ${vehicle.model})` : vehicleReg);
                 
                 const totalKm = vehicleTrips.reduce((sum, trip) => sum + (trip.reslangd || 0), 0);
                 
@@ -3436,11 +3496,11 @@
                     const row = document.createElement('tr');
                     row.innerHTML = `
                         <td class="px-4 py-3 text-sm text-gray-600">${formattedDate}</td>
-                        <td class="px-4 py-3 text-sm text-gray-600">${trip.start_adress}</td>
-                        <td class="px-4 py-3 text-sm text-gray-600">${trip.syfte_adress}</td>
-                        <td class="px-4 py-3 text-sm text-gray-600">${trip.slut_adress}</td>
-                        <td class="px-4 py-3 text-sm text-gray-600 font-medium">${trip.reslangd} km</td>
-                        <td class="px-4 py-3 text-sm text-gray-500">${trip.created_by}</td>
+                        <td class="px-4 py-3 text-sm text-gray-600">${kjEsc(trip.start_adress)}</td>
+                        <td class="px-4 py-3 text-sm text-gray-600">${kjEsc(trip.syfte_adress)}</td>
+                        <td class="px-4 py-3 text-sm text-gray-600">${kjEsc(trip.slut_adress)}</td>
+                        <td class="px-4 py-3 text-sm text-gray-600 font-medium kj-km">${kjEsc(trip.reslangd)} km</td>
+                        <td class="px-4 py-3 text-sm text-gray-500">${kjEsc(trip.created_by)}</td>
                         <td class="px-4 py-3 text-sm font-medium">
                             <button class="text-primary hover:text-secondary edit-trip mr-3" data-id="${trip.id}">Redigera</button>
                             <button class="text-danger hover:text-red-700 delete-trip" data-id="${trip.id}">Ta bort</button>
@@ -3750,8 +3810,8 @@
             document.body.style.overflow = 'auto';
         }
     </script>
-        <script src="week.js"></script>
-        <script src="project-updater.js"></script>
-        <script src="Reslangd.js"></script>
+        <script src="week.js?v=2.0.0"></script>
+        <script src="project-updater.js?v=2.0.0"></script>
+        <script src="Reslangd.js?v=2.0.0"></script>
 </body>
 </html>
