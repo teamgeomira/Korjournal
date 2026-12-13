@@ -1,0 +1,55 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "trips": {
+      ".read": "auth != null",
+      ".write": "auth != null",
+      ".indexOn": [
+        "bil"
+      ]
+    },
+    "vehicles": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "projects": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "addresses": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "userDefaults": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "routeDefaults": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "instruments": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "calibrations": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "services": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "instrument_logs": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    }
+  }
+}
