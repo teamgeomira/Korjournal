@@ -2,39 +2,119 @@
   "rules": {
     ".read": false,
     ".write": false,
-    "users": {
-      "$uid": {
-        ".read": "auth != null && auth.uid === $uid",
-        ".write": "auth != null && auth.uid === $uid"
+
+    "vehicles": {
+      ".read": "auth != null",
+      ".write": "auth != null",
+      ".indexOn": ["regnr", "created_at"],
+      "$vehicleId": {
+        ".validate": "data.exists() || newData.hasChildren(['regnr', 'brand', 'model', 'created_at', 'created_by'])",
+        "regnr": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "brand": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "model": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "initialKm": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+        "last_km": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+        "created_at": { ".validate": "newData.isString()" },
+        "created_by": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "updated_at": { ".validate": "newData.isString()" }
       }
     },
+
+    "projects": {
+      ".read": "auth != null",
+      ".write": "auth != null",
+      ".indexOn": ["code", "created_at"],
+      "$projectId": {
+        ".validate": "data.exists() || newData.hasChildren(['code', 'name', 'created_at', 'created_by'])",
+        "code": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "name": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "description": { ".validate": "newData.isString()" },
+        "created_at": { ".validate": "newData.isString()" },
+        "created_by": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "updated_at": { ".validate": "newData.isString()" }
+      }
+    },
+
+    "addresses": {
+      ".read": "auth != null",
+      ".write": "auth != null",
+      ".indexOn": ["full", "created_at"],
+      "$addressId": {
+        ".validate": "data.exists() || newData.hasChildren(['full', 'created_at', 'created_by'])",
+        "full": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "created_at": { ".validate": "newData.isString()" },
+        "created_by": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "updated_at": { ".validate": "newData.isString()" }
+      }
+    },
+
     "trips": {
       ".read": "auth != null",
       ".write": "auth != null",
-      ".indexOn": [
-        "bil"
-      ]
+      ".indexOn": ["datum", "bil", "created_by", "projekt"],
+      "$tripId": {
+        ".validate": "(data.exists() || newData.hasChildren(['datum', 'km_start', 'km_stop', 'reslangd', 'start_adress', 'slut_adress', 'syfte_text', 'bil', 'created_at', 'created_by'])) && newData.child('km_stop').val() >= newData.child('km_start').val() && newData.child('reslangd').val() === newData.child('km_stop').val() - newData.child('km_start').val()",
+        "datum": { ".validate": "newData.isString()" },
+        "km_start": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+        "km_stop": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+        "reslangd": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+        "start_adress": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "slut_adress": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "syfte_adress": { ".validate": "newData.isString()" },
+        "syfte_text": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "projekt": { ".validate": "newData.isString()" },
+        "bil": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "created_at": { ".validate": "newData.isString()" },
+        "created_by": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "created_by_uid": { ".validate": "newData.isString()" },
+        "updated_at": { ".validate": "newData.isString()" },
+        "updated_by": { ".validate": "newData.isString()" }
+      }
     },
-    "vehicles": {
-      ".read": "auth != null",
-      ".write": "auth != null"
+
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "data.exists() || newData.hasChildren(['email', 'name', 'createdAt']) || newData.hasChild('absences') || newData.hasChild('students')",
+        "email": { ".validate": "newData.isString() && newData.val().contains('@')" },
+        "name": { ".validate": "newData.isString() && newData.val().length > 0" },
+        "createdAt": { ".validate": "newData.isString()" },
+        "updatedAt": { ".validate": "newData.isString()" },
+        "absences": {
+          "$absenceId": {
+            ".validate": "data.exists() || newData.hasChildren(['studentName', 'date', 'reason'])",
+            "studentName": { ".validate": "newData.isString() && newData.val().length > 0" },
+            "date": { ".validate": "newData.isString() && newData.val().length > 0" },
+            "reason": { ".validate": "newData.isString() && newData.val().length > 0" },
+            "schoolHours": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 8" },
+            "homeHours": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 8" },
+            "notes": { ".validate": "newData.isString()" },
+            "createdAt": { ".validate": "newData.isString()" },
+            "updatedAt": { ".validate": "newData.isString()" }
+          }
+        },
+        "students": {
+          "$studentId": {
+            ".validate": "data.exists() || newData.hasChildren(['name'])",
+            "name": { ".validate": "newData.isString() && newData.val().length > 0" },
+            "createdAt": { ".validate": "newData.isString()" },
+            "updatedAt": { ".validate": "newData.isString()" }
+          }
+        }
+      }
     },
-    "projects": {
-      ".read": "auth != null",
-      ".write": "auth != null"
-    },
-    "addresses": {
-      ".read": "auth != null",
-      ".write": "auth != null"
-    },
+
     "userDefaults": {
       ".read": "auth != null",
       ".write": "auth != null"
     },
+
     "routeDefaults": {
       ".read": "auth != null",
       ".write": "auth != null"
     },
+
     "instruments": {
       ".read": "auth != null",
       ".write": "auth != null"
