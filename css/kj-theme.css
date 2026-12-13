@@ -184,3 +184,5 @@ body.kj { background: var(--canvas) !important; color: var(--ink-900); font-fami
   #tripForm .flex.justify-end { flex-wrap: wrap; }
   #tripForm .flex.justify-end > * { flex: 1 1 auto; }
 }
+.kj .vehicle-group td:first-child, .kj .vehicle-group td:last-child { white-space: nowrap; }
+.kj .vehicle-group td:last-child .edit-trip { margin-right: 4px !important; }
