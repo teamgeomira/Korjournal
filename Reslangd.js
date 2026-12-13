@@ -82,23 +82,23 @@
             tidbokDb = tidbokApp.database();
             tidbokAuth = tidbokApp.auth();
 
-            const se = getStored(SK_EMAIL);
-            const sp = getStored(SK_PASS);
-            if (se && sp) {
-                log('Återställer session…');
-                tidbokAuth.signInWithEmailAndPassword(se, sp)
-                    .then(cred => {
-                        tidbokUid = cred.user.uid;
-                        authenticated = true;
-                        log('✓ Session återställd:', se);
-                    })
-                    .catch(e => {
-                        warn('Session misslyckades:', e.message);
-                        removeStored(SK_EMAIL);
-                        removeStored(SK_PASS);
-                        removeStored(SK_UID);
-                    });
-            }
+            // SÄKERHET: lösenord sparas aldrig. Ta bort lösenord som äldre versioner sparat.
+            removeStored(SK_PASS);
+            // Firebase håller själv sessionen (LOCAL = kom ihåg, SESSION = bara denna flik).
+            const P = firebase.auth.Auth.Persistence;
+            tidbokAuth.setPersistence(rememberEnabled() ? P.LOCAL : P.SESSION).catch(() => {});
+            tidbokAuth.onAuthStateChanged(function (u) {
+                if (u) {
+                    tidbokUid = u.uid;
+                    authenticated = true;
+                    setStored(SK_UID, u.uid);
+                    if (u.email) setStored(SK_EMAIL, u.email);
+                    log('✓ Tidbok-session aktiv:', u.email);
+                } else {
+                    tidbokUid = null;
+                    authenticated = false;
+                }
+            });
             log('Firebase kopplad (sekundär app)');
             return true;
         } catch (e) {
@@ -108,11 +108,12 @@
     }
 
     async function signInToTidbok(email, password) {
+        const P = firebase.auth.Auth.Persistence;
+        try { await tidbokAuth.setPersistence(rememberEnabled() ? P.LOCAL : P.SESSION); } catch (e) {}
         const cred = await tidbokAuth.signInWithEmailAndPassword(email, password);
         tidbokUid = cred.user.uid;
         authenticated = true;
         setStored(SK_EMAIL, email);
-        setStored(SK_PASS, password);
         setStored(SK_UID, tidbokUid);
         return tidbokUid;
     }
@@ -536,13 +537,10 @@
 
         if (authenticated && tidbokUid) {
             showResultsPanel();
-        } else {
-            const ce = getStored(SK_EMAIL);
-            const cp = getStored(SK_PASS);
-            if (ce && cp) {
-                log('Auto-inloggning från cache…');
-                attemptSignIn(ce, cp);
-            }
+        } else if (tidbokAuth && tidbokAuth.currentUser) {
+            tidbokUid = tidbokAuth.currentUser.uid;
+            authenticated = true;
+            showResultsPanel();
         }
     }
 
@@ -1161,21 +1159,7 @@
                 insertButton();
                 insertModal();
 
-                const ce = getStored(SK_EMAIL);
-                const cp = getStored(SK_PASS);
-                if (ce && cp && !authenticated) {
-                    tidbokAuth.signInWithEmailAndPassword(ce, cp)
-                        .then(function (cred) {
-                            tidbokUid = cred.user.uid;
-                            authenticated = true;
-                            log('✓ Auto-inloggad på Tidbok');
-                        })
-                        .catch(function () {
-                            removeStored(SK_EMAIL);
-                            removeStored(SK_PASS);
-                            removeStored(SK_UID);
-                        });
-                }
+                // Sessionen återställs automatiskt av Firebase (se initTidbokFirebase).
             }, 800);
         });
     }

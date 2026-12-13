@@ -2389,6 +2389,7 @@
 
         // Load vehicles
         function loadVehicles() {
+            database.ref('vehicles').off('value'); // undvik dubbla lyssnare vid upprepade anrop
             database.ref('vehicles').on('value', snapshot => {
                 vehicles = [];
                 vehiclesData = {};
@@ -2650,6 +2651,7 @@
 
         // Load projects
         function loadProjects() {
+            database.ref('projects').off('value'); // undvik dubbla lyssnare vid upprepade anrop
             database.ref('projects').on('value', snapshot => {
                 projects = [];
                 projectsData = {};
@@ -2832,6 +2834,7 @@
 
         // Load addresses
         function loadAddresses() {
+            database.ref('addresses').off('value'); // undvik dubbla lyssnare vid upprepade anrop
             database.ref('addresses').on('value', snapshot => {
                 addresses = [];
                 addressesData = {};
@@ -3017,6 +3020,7 @@
 
         // Load trips
         function loadTrips() {
+            database.ref('trips').off('value'); // undvik dubbla lyssnare vid upprepade anrop
             database.ref('trips').on('value', snapshot => {
                 trips = [];
                 availableYears.clear();

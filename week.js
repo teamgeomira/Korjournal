@@ -321,6 +321,21 @@
             return;
         }
 
+        // Undvik dubbletter: hoppa över dagar där fordonet redan har en resa
+        const dayKey = (d) => formatDateInput(new Date(d));
+        const existing = new Set((typeof trips !== 'undefined' ? trips : []).filter(t => t && t.bil === vehicleReg && t.datum).map(t => dayKey(t.datum)));
+        const dupDays = days.filter(d => existing.has(dayKey(d)));
+        let skipDup = false;
+        if (dupDays.length) {
+            skipDup = confirm(`${vehicleReg} har redan resor ${dupDays.length} av dagarna (${dupDays.map(formatDateDisplay).join(', ')}).\n\nOK = hoppa över de dagarna\nAvbryt = skapa resor för alla dagar ändå`);
+        }
+        const finalDays = skipDup ? days.filter(d => !existing.has(dayKey(d))) : days;
+        if (finalDays.length === 0) {
+            alert('Alla valda dagar har redan resor – inget att registrera.');
+            return;
+        }
+        if (finalDays !== days) { days.length = 0; finalDays.forEach(d => days.push(d)); }
+
         if (!confirm(`Generera ${days.length} resor för ${vehicleReg} med ${dailyKm} km per dag?`)) {
             return;
         }
@@ -376,7 +391,7 @@
             }
         }
 
-        alert(`${createdCount} resor skapade för ${vehicleReg} från ${formatDateDisplay(startDate)} till ${formatDateDisplay(endDate)}. Totalt ${createdCount * dailyKm} km.`);
+        alert(`${createdCount} resor skapade för ${vehicleReg} från ${formatDateDisplay(startDate)} till ${formatDateDisplay(endDate)}. Totalt ${Math.round(createdCount * dailyKm * 10) / 10} km.`);
         
         // Cerrar modal y refrescar vista
         const modal = document.getElementById('weekModal');
