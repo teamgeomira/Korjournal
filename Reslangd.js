@@ -22,6 +22,7 @@
     let tidbokUid = null;
     let authenticated = false;
     let analysisRows = [];
+    let activeFilter = null; // vald flik i resultatlistan
     let cachedProjects = [];
     let cachedAddresses = [];
     let cachedVehicles = [];
@@ -492,6 +493,75 @@
         log('Knapp tillagd');
     }
 
+    const FILTERS = [
+        { key: 'missing', icon: '⚠️', label: 'saknas', css: 'bg-amber-100 text-amber-800', title: 'Ingen har registrerat projektet den dagen och du har ingen annan resa då, eller så finns projektet inte i Körjournal (röda rader).' },
+        { key: 'check', icon: '🔎', label: 'att kontrollera', css: 'bg-orange-100 text-orange-800', title: 'Du har en resa den dagen, men till ett annat projekt. Komplettera bara om du även körde hit.' },
+        { key: 'mine', icon: '✅', label: 'registrerade av dig', css: 'bg-green-100 text-green-800', title: 'Projektet är täckt av din egen resa.' },
+        { key: 'others', icon: '👥', label: 'registrerade av andra', css: 'bg-purple-100 text-purple-800', title: 'Projektet är täckt av en annan användares resa.' },
+        { key: 'selected', icon: '☑️', label: 'valda', css: 'bg-blue-100 text-blue-800', title: 'Rader som är markerade för generering.' },
+        { key: 'all', icon: '📋', label: 'totalt', css: 'bg-gray-200 text-gray-800', title: 'Alla rader i perioden.' }
+    ];
+
+    function rowStatus(row) {
+        if (row.kjTrip) return isMyTrip(row.kjTrip) ? 'mine' : 'others';
+        return row.kjMatch && row.dayTrips.some(isMyTrip) ? 'check' : 'missing';
+    }
+
+    function rowInFilter(row, key) {
+        if (key === 'all') return true;
+        if (key === 'selected') return !!row.selected;
+        return rowStatus(row) === key;
+    }
+
+    function updateTabs() {
+        document.querySelectorAll('.tidbok-tab').forEach(function (btn) {
+            const f = FILTERS.find(function (x) { return x.key === btn.dataset.filter; });
+            const count = analysisRows.filter(function (r) { return rowInFilter(r, f.key); }).length;
+            const active = f.key === activeFilter;
+            btn.textContent = f.icon + ' ' + count + ' ' + f.label;
+            btn.setAttribute('aria-selected', active ? 'true' : 'false');
+            btn.style.cssText = 'cursor:pointer;' + (active ? 'box-shadow:0 0 0 2px currentColor;' : 'opacity:0.7;');
+        });
+    }
+
+    // Visar bara raderna i vald flik. Markeringar i andra flikar behålls.
+    function applyFilter(key) {
+        activeFilter = key;
+        let visible = 0;
+        document.querySelectorAll('#tidbokResultsContainer tr[data-row-idx]').forEach(function (tr) {
+            const show = rowInFilter(analysisRows[parseInt(tr.dataset.rowIdx, 10)], key);
+            tr.style.display = show ? '' : 'none';
+            if (show) visible++;
+        });
+        const empty = document.getElementById('tidbokFilterEmpty');
+        if (empty) empty.style.display = visible ? 'none' : '';
+        document.getElementById('tidbokFilterHelp').textContent = FILTERS.find(function (f) { return f.key === key; }).title;
+        document.getElementById('tidbokSelectAll').checked = false;
+        updateTabs();
+    }
+
+    // Förklarar i klartext varför raden inte räknas som registrerad.
+    function describeMissing(row) {
+        const project = escapeHtml(row.kjMatch.name);
+        const mine = row.dayTrips.filter(isMyTrip);
+        const others = row.dayTrips.filter(function (t) { return !isMyTrip(t); });
+        let html = '';
+        if (mine.length) {
+            const went = mine.map(function (t) { return (t.bil || '?') + ' till ' + tripProjectLabel(t); }).join(', ');
+            html += '<div class="text-orange-700 mt-1">Du körde ' + escapeHtml(went) + ' denna dag. Ingen resa till ' + project + ' är registrerad – komplettera bara om du även körde dit.</div>';
+        } else {
+            html += '<div class="text-amber-700 mt-1">Varken du eller någon annan har registrerat en resa till ' + project + ' denna dag.</div>';
+        }
+        if (others.length) {
+            html += '<details class="text-gray-500 mt-1"><summary style="cursor:pointer;">Andras resor samma dag (' + others.length + ')</summary>';
+            others.forEach(function (t) {
+                html += '<div>' + escapeHtml(tripUserLabel(t) + ': ' + (t.bil || '?') + ' → ' + tripProjectLabel(t)) + '</div>';
+            });
+            html += '</details>';
+        }
+        return html;
+    }
+
     function insertModal() {
         if (document.getElementById('autoFillTidbokModal')) return;
 
@@ -547,7 +617,7 @@
             '        </div>',
             '        <div class="bg-purple-50 border border-purple-200 rounded-lg p-3 flex items-center gap-2">',
             '          <input type="checkbox" id="tidbokSelectAll" style="width:16px;height:16px;cursor:pointer;">',
-            '          <label for="tidbokSelectAll" class="text-sm text-purple-800 font-medium cursor-pointer select-none">Välj alla som saknas</label>',
+            '          <label for="tidbokSelectAll" class="text-sm text-purple-800 font-medium cursor-pointer select-none">Välj alla i fliken</label>',
             '        </div>',
             '        <div class="bg-amber-50 border border-amber-200 rounded-lg p-3 flex items-center gap-2">',
             '          <button type="button" id="tidbokResetAllBtn" class="text-xs px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-600 text-white font-medium">↻ Återställ alla rader</button>',
@@ -556,12 +626,12 @@
             '      </div>',
 
             '      <div id="tidbokSummary" class="mb-3 hidden">',
-            '        <div class="flex flex-wrap gap-2 text-xs">',
-            '          <span id="summaryMissing" class="px-3 py-1 rounded-full bg-amber-100 text-amber-800 font-medium"></span>',
-            '          <span id="summaryRegistered" class="px-3 py-1 rounded-full bg-green-100 text-green-800 font-medium"></span>',
-            '          <span id="summaryOthers" class="px-3 py-1 rounded-full bg-purple-100 text-purple-800 font-medium"></span>',
-            '          <span id="summarySelected" class="px-3 py-1 rounded-full bg-blue-100 text-blue-800 font-medium"></span>',
+            '        <div class="flex flex-wrap gap-2 text-xs" role="tablist">',
+            FILTERS.map(function (f) {
+                return '<button type="button" role="tab" class="tidbok-tab px-3 py-1.5 rounded-full font-medium ' + f.css + '" data-filter="' + f.key + '" title="' + f.title + '"></button>';
+            }).join(''),
             '        </div>',
+            '        <div id="tidbokFilterHelp" class="text-xs text-gray-600 mt-2"></div>',
             '      </div>',
 
             '      <div id="tidbokResultsContainer"></div>',
@@ -595,10 +665,18 @@
         document.getElementById('tidbokSelectAll').addEventListener('change', function (e) {
             const checked = e.target.checked;
             document.querySelectorAll('.row-checkbox:not(:disabled)').forEach(function (cb) {
+                const row = analysisRows[parseInt(cb.dataset.idx, 10)];
+                if (!rowInFilter(row, activeFilter)) return;
+                // I fliken "totalt" markeras inte rader som först ska kontrolleras.
+                if (checked && activeFilter === 'all' && rowStatus(row) === 'check') return;
                 cb.checked = checked;
                 updateRowVisual(cb.closest('tr'), checked);
             });
             updateGenerateBtn();
+        });
+
+        document.querySelectorAll('.tidbok-tab').forEach(function (btn) {
+            btn.addEventListener('click', function () { applyFilter(this.dataset.filter); });
         });
 
         const rememberCb = document.getElementById('tidbokRememberMe');
@@ -836,15 +914,7 @@
             return;
         }
 
-        const missingCount = analysisRows.filter(function (r) { return !r.kjTrip; }).length;
-        const byOthersCount = analysisRows.filter(function (r) { return r.kjTrip && !isMyTrip(r.kjTrip); }).length;
-        const registeredCount = analysisRows.length - missingCount - byOthersCount;
-
         summary.classList.remove('hidden');
-        document.getElementById('summaryMissing').textContent = '⚠️ ' + missingCount + ' saknas';
-        document.getElementById('summaryRegistered').textContent = '✅ ' + registeredCount + ' registrerade av dig';
-        document.getElementById('summaryOthers').textContent = '👥 ' + byOthersCount + ' registrerade av andra';
-        document.getElementById('summarySelected').textContent = '☑️ 0 valda';
 
         const addressesOptions = cachedAddresses.map(function (a) {
             return '<option value="' + escapeHtml(a.full) + '">' + escapeHtml(a.full) + '</option>';
@@ -893,7 +963,7 @@
                 const details = row.coveringTrips.map(function (t) {
                     return (isMyTrip(t) ? 'du' : tripUserLabel(t)) + ': ' + (t.bil || '?') + ' · ' + (t.reslangd || 0) + ' km · ' + tripProjectLabel(t);
                 }).join(' | ');
-                html += '<tr class="border-b bg-green-50/40">';
+                html += '<tr class="border-b bg-green-50/40" data-row-idx="' + idx + '">';
                 html += '<td class="px-2 py-2 text-center"><span class="text-green-600">' + (mine ? '✅' : '👥') + '</span></td>';
                 html += '<td class="px-2 py-2 text-gray-700 whitespace-nowrap">' + dateStr + '</td>';
                 html += '<td class="px-2 py-2"><div class="text-gray-800 font-medium">' + escapeHtml(projName) + '</div>' + (companyName ? '<div class="text-gray-400">' + escapeHtml(companyName) + '</div>' : '') + '</td>';
@@ -905,7 +975,7 @@
             const canEdit = !!row.kjMatch;
 
             if (!canEdit) {
-                html += '<tr class="border-b bg-red-50/40">';
+                html += '<tr class="border-b bg-red-50/40" data-row-idx="' + idx + '">';
                 html += '<td class="px-2 py-2 text-center">';
                 html += '<input type="checkbox" class="row-checkbox" data-idx="' + idx + '" disabled style="width:18px;height:18px;">';
                 html += '</td>';
@@ -922,7 +992,7 @@
             html += '<tr class="border-b hover:bg-gray-50" data-row-idx="' + idx + '">';
 
             html += '<td class="px-2 py-2 text-center">';
-            html += '<input type="checkbox" class="row-checkbox" data-idx="' + idx + '" style="width:18px;height:18px;cursor:pointer;">';
+            html += '<input type="checkbox" class="row-checkbox" data-idx="' + idx + '"' + (row.selected ? ' checked' : '') + ' style="width:18px;height:18px;cursor:pointer;">';
             html += '</td>';
 
             html += '<td class="px-2 py-2 text-gray-700 whitespace-nowrap">' + dateStr + '</td>';
@@ -931,9 +1001,7 @@
             html += '<div class="text-gray-800 font-medium">' + escapeHtml(projName) + '</div>';
             if (companyName) html += '<div class="text-gray-400">' + escapeHtml(companyName) + '</div>';
             html += '<div class="' + matchBadgeColor + '">→ ' + escapeHtml(row.kjMatch.code) + ' - ' + escapeHtml(row.kjMatch.name) + ' (' + Math.round(row.matchScore * 100) + '%)</div>';
-            row.dayTrips.forEach(function (t) {
-                html += '<div class="text-purple-700">Samma dag: ' + escapeHtml((t.bil || '?') + ' → ' + tripProjectLabel(t) + ' (' + (isMyTrip(t) ? 'du' : tripUserLabel(t)) + ')') + '</div>';
-            });
+            html += describeMissing(row);
             html += '</td>';
 
             html += '<td class="px-2 py-2 min-w-[100px]">';
@@ -1012,8 +1080,9 @@
             html += '</tr>';
         });
 
-        html += '</tbody></table></div>';
+        html += '</tbody></table><div id="tidbokFilterEmpty" class="text-center py-6 text-gray-500" style="display:none;">Inga rader i den här fliken.</div></div>';
         container.innerHTML = html;
+        container.querySelectorAll('.row-checkbox:checked').forEach(function (cb) { updateRowVisual(cb.closest('tr'), true); });
 
         container.querySelectorAll('.row-checkbox').forEach(function (cb) {
             cb.addEventListener('change', function () {
@@ -1073,6 +1142,7 @@
         });
 
         updateGenerateBtn();
+        applyFilter(activeFilter || (analysisRows.some(function (r) { return rowStatus(r) === 'missing'; }) ? 'missing' : 'all'));
     }
 
     function updateRowVisual(tr, checked) {
@@ -1081,15 +1151,15 @@
     }
 
     function updateGenerateBtn() {
-        const checkboxes = document.querySelectorAll('.row-checkbox:not(:disabled)');
-        const selected = Array.from(checkboxes).filter(function (cb) { return cb.checked; }).length;
+        const checkboxes = Array.from(document.querySelectorAll('.row-checkbox:not(:disabled)'));
+        checkboxes.forEach(function (cb) { analysisRows[parseInt(cb.dataset.idx, 10)].selected = cb.checked; });
+        const selected = checkboxes.filter(function (cb) { return cb.checked; }).length;
 
         const btn = document.getElementById('tidbokGenerateBtn');
         btn.disabled = selected === 0;
         btn.textContent = selected > 0 ? '✅ Generera ' + selected + ' resa(-or)' : '✅ Generera valda';
 
-        const summarySelected = document.getElementById('summarySelected');
-        if (summarySelected) summarySelected.textContent = '☑️ ' + selected + ' valda';
+        updateTabs();
 
         const status = document.getElementById('tidbokGenStatus');
         if (status) {
