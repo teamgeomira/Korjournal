@@ -99,6 +99,7 @@
                     tidbokUid = null;
                     authenticated = false;
                 }
+                scheduleAlarm();
             });
             log('Firebase kopplad (sekundär app)');
             return true;
@@ -522,13 +523,45 @@
         { key: 'check', icon: '🔎', label: 'att kontrollera', css: 'bg-orange-100 text-orange-800', title: 'Tidbok har bara ett projekt den dagen, men din resa är registrerad på ett annat projekt.' },
         { key: 'mine', icon: '✅', label: 'registrerade av dig', css: 'bg-green-100 text-green-800', title: 'Täckt av din egen resa. Flera projekt samma dag räknas som en lång resa.' },
         { key: 'others', icon: '👥', label: 'registrerade av andra', css: 'bg-purple-100 text-purple-800', title: 'Projektet är täckt av en annan användares resa.' },
+        { key: 'dismissed', icon: '🚫', label: 'ingen resa behövs', css: 'bg-gray-100 text-gray-600', title: 'Dagar du har markerat som "ingen resa behövs". De ger inget larm.' },
         { key: 'selected', icon: '☑️', label: 'valda', css: 'bg-blue-100 text-blue-800', title: 'Rader som är markerade för generering.' },
         { key: 'all', icon: '📋', label: 'totalt', css: 'bg-gray-200 text-gray-800', title: 'Alla rader i perioden, även Tidbok-poster utan projekt (kräver ingen resa).' }
     ];
 
+    // "Ingen resa behövs" sparas per användare i databasen, så att larmet tystnar på alla enheter.
+    let dismissed = {};
+    let dismissedLoaded = false;
+
+    function dismissKey(row) {
+        return row.date + '_' + String((row.tidbokProject && row.tidbokProject.id) || 'none').replace(/[.#$\[\]\/]/g, '-');
+    }
+
+    function dismissRef() { return database.ref('userDefaults/' + currentUser.uid + '_ingenResa'); }
+
+    async function loadDismissed() {
+        if (dismissedLoaded || !currentUser) return;
+        try {
+            dismissed = (await dismissRef().once('value')).val() || {};
+            dismissedLoaded = true;
+        } catch (e) { warn('ingen resa:', e.message); }
+    }
+
+    async function setDismissed(row, on) {
+        const k = dismissKey(row);
+        try {
+            await dismissRef().child(k).set(on ? new Date().toISOString() : null);
+            if (on) dismissed[k] = true; else delete dismissed[k];
+            row.dismissed = on;
+            if (on) row.selected = false;
+            renderAnalysisTable();
+            scheduleAlarm();
+        } catch (e) { showReslangdAlert('Kunde inte spara: ' + e.message, 'error'); }
+    }
+
     function rowStatus(row) {
         if (row.kjTrip) return isMyTrip(row.kjTrip) ? 'mine' : 'others';
         if (!row.tidbokProject) return 'noproject';
+        if (row.dismissed) return 'dismissed';
         return row.dayTrips.some(isMyTrip) ? 'check' : 'missing';
     }
 
@@ -563,6 +596,11 @@
         document.getElementById('tidbokFilterHelp').textContent = FILTERS.find(function (f) { return f.key === key; }).title;
         document.getElementById('tidbokSelectAll').checked = false;
         updateTabs();
+    }
+
+    function dismissButton(row, idx) {
+        return '<button type="button" class="row-dismiss text-xs px-2 py-1 mb-1 rounded bg-gray-200 hover:bg-gray-300 text-gray-700 font-medium" data-idx="' + idx + '">' +
+            (row.dismissed ? 'Ångra' : 'Ingen resa behövs') + '</button>';
     }
 
     function unmatchedText(row) {
@@ -708,7 +746,7 @@
                 const row = analysisRows[parseInt(cb.dataset.idx, 10)];
                 if (!rowInFilter(row, activeFilter)) return;
                 // I fliken "totalt" markeras inte rader som först ska kontrolleras.
-                if (checked && activeFilter === 'all' && rowStatus(row) === 'check') return;
+                if (checked && activeFilter === 'all' && ['check', 'dismissed'].includes(rowStatus(row))) return;
                 cb.checked = checked;
                 updateRowVisual(cb.closest('tr'), checked);
             });
@@ -732,6 +770,112 @@
                 if (e.key === 'Enter') { e.preventDefault(); onConnectClick(); }
             });
         });
+    }
+
+    // ---- Larm: dagar i Tidbok utan registrerad resa ----
+
+    let alarmTimer = null;
+    let alarmRun = 0;
+
+    function scheduleAlarm() {
+        clearTimeout(alarmTimer);
+        alarmTimer = setTimeout(refreshAlarm, 600);
+    }
+
+    function alarmBox() {
+        let box = document.getElementById('kjLarm');
+        const head = document.querySelector('#mainApp .kj-page-head');
+        if (!box && head) {
+            box = document.createElement('div');
+            box.id = 'kjLarm';
+            box.setAttribute('role', 'alert');
+            head.insertAdjacentElement('afterend', box);
+            box.addEventListener('click', function (e) {
+                const b = e.target.closest('button[data-larm]');
+                if (!b) return;
+                activeFilter = b.dataset.larm === 'connect' ? activeFilter : b.dataset.larm;
+                document.getElementById('tidbokDateFrom').value = '';
+                openAutoModal();
+            });
+        }
+        return box;
+    }
+
+    function drawAlarm(box, tone, html) {
+        const c = { red: ['#fef2f2', '#ef4444', '#7f1d1d'], amber: ['#fffbeb', '#f59e0b', '#78350f'], gray: ['#f9fafb', '#d1d5db', '#4b5563'], green: ['#ecfdf5', '#10b981', '#065f46'] }[tone];
+        box.style.cssText = 'margin:16px 0;padding:14px 18px;border-radius:10px;font-size:14px;line-height:1.5;background:' + c[0] + ';border-left:5px solid ' + c[1] + ';color:' + c[2] + ';';
+        box.innerHTML = html;
+    }
+
+    function alarmButton(target, text) {
+        return '<button type="button" data-larm="' + target + '" style="margin-top:10px;margin-right:8px;padding:6px 14px;border-radius:8px;background:#fff;border:1px solid currentColor;font-weight:600;font-size:13px;cursor:pointer;">' + text + '</button>';
+    }
+
+    // Föreslaget fordon, övriga lediga och vilka som var upptagna av andra den dagen.
+    async function vehicleAdvice(row) {
+        const st = KJValidering.vehicleStatus(row.date);
+        const template = row.kjMatch ? await getLastTripForProject(row.kjMatch) : null;
+        const best = (await resolveVehicleForRow(row, '', template)).regnr;
+        const others = st.free.filter(function (r) { return r !== best; });
+        const busy = st.used.map(function (u) { return u.trips.map(KJValidering.describe).join(', '); });
+        return (best ? '<b>Förslag: ' + escapeHtml(best) + '</b>' : '<b>Inget ledigt fordon</b>') +
+            (others.length ? ' · Även lediga: ' + escapeHtml(others.join(', ')) : '') +
+            (busy.length ? '<br><span style="opacity:0.8;">Upptagna: ' + escapeHtml(busy.join(' · ')) + '</span>' : '');
+    }
+
+    async function refreshAlarm() {
+        const box = alarmBox();
+        if (!box || !currentUser) return;
+        const run = ++alarmRun;
+
+        if (!authenticated || !tidbokUid) {
+            drawAlarm(box, 'gray', '🔔 Anslut till Tidbok för att få larm om dagar utan registrerad resa.<br>' + alarmButton('connect', 'Anslut'));
+            return;
+        }
+        try {
+            const from = await journalStart();
+            if (!from) return;
+            // Dagens datum räknas inte: resan registreras ofta först på kvällen.
+            const y = new Date();
+            y.setDate(y.getDate() - 1);
+            const rows = await buildAuditRows(from, KJValidering.day(y));
+            const missing = rows.filter(function (r) { return rowStatus(r) === 'missing'; });
+            const check = rows.filter(function (r) { return rowStatus(r) === 'check'; });
+
+            if (!missing.length && !check.length) {
+                if (run === alarmRun) drawAlarm(box, 'green', '✅ Alla dagar i din Tidbok har en registrerad resa.');
+                return;
+            }
+
+            // En rad per dag; flera projekt samma dag behöver bara en resa.
+            const days = new Map();
+            missing.forEach(function (r) {
+                if (!days.has(r.date)) days.set(r.date, []);
+                days.get(r.date).push(r);
+            });
+            const dates = Array.from(days.keys()).sort().reverse();
+            let html = '';
+            if (dates.length) {
+                html += '<div style="font-weight:700;font-size:15px;">🔔 ' + dates.length + (dates.length === 1 ? ' dag saknar' : ' dagar saknar') + ' registrerad resa</div>';
+                for (const d of dates.slice(0, 5)) {
+                    const list = days.get(d);
+                    const row = list.find(function (r) { return r.kjMatch; }) || list[0];
+                    html += '<div style="margin-top:8px;"><b>' + d + '</b> · ' + escapeHtml(list.map(function (r) { return r.tidbokProject.name; }).join(' + ')) +
+                        (row.kjMatch ? '' : ' (projektet finns inte i Körjournal)') + '<br>' + await vehicleAdvice(row) + '</div>';
+                }
+                if (dates.length > 5) html += '<div style="margin-top:8px;">… och ' + (dates.length - 5) + ' dagar till</div>';
+            }
+            if (check.length) {
+                html += '<div style="margin-top:' + (dates.length ? 12 : 0) + 'px;"><b>🔎 ' + check.length + ' att kontrollera</b> – resan är registrerad på ett annat projekt än i Tidbok: ' +
+                    escapeHtml(check.slice(0, 5).map(function (r) { return r.date + ' ' + r.tidbokProject.name; }).join(', ')) + (check.length > 5 ? ' …' : '') + '</div>';
+            }
+            if (dates.length) html += alarmButton('missing', 'Registrera det som saknas');
+            if (check.length) html += alarmButton('check', 'Kontrollera');
+            if (run === alarmRun) drawAlarm(box, dates.length ? 'red' : 'amber', html);
+        } catch (e) {
+            err('Larm:', e);
+            if (run === alarmRun) drawAlarm(box, 'gray', '🔔 Kunde inte kontrollera saknade resor: ' + escapeHtml(e.message));
+        }
     }
 
     function openAutoModal() {
@@ -832,6 +976,61 @@
         analyze();
     }
 
+    async function journalStart() {
+        return (await ensureTripsLoaded()).map(t => t ? tripDay(t) : '').filter(Boolean).sort()[0] || '';
+    }
+
+    // Kopplar varje Tidbok-dag och projekt till körjournalens resor (alla användare).
+    async function buildAuditRows(from, to) {
+        const tidbokData = await fetchTidbokData(tidbokUid, from, to);
+        await loadDismissed();
+        const kjProjects = await ensureProjectsLoaded();
+        const groups = new Map();
+        tidbokData.records.forEach(function (rec) {
+            const key = rec.date + '_' + (rec.projectId || 'none');
+            if (!groups.has(key)) {
+                groups.set(key, {
+                    date: rec.date,
+                    tidbokProject: rec.project,
+                    company: rec.company,
+                    notes: [],
+                    kjMatch: null,
+                    kjTrip: null,
+                    coveringTrips: [],
+                    dayTrips: [],
+                    matchScore: 0
+                });
+            }
+            if (rec.notes) groups.get(key).notes.push(rec.notes);
+        });
+
+        for (const group of groups.values()) {
+            if (group.tidbokProject) {
+                const m = findMatchingKorjournalProject(group.tidbokProject, kjProjects);
+                if (m) {
+                    group.kjMatch = m.project;
+                    group.matchScore = m.score;
+                }
+            }
+
+        }
+
+        for (const group of groups.values()) {
+            const sameDay = Array.from(groups.values()).filter(function (g) { return g.date === group.date && g.tidbokProject; });
+            group.multiProject = !!group.tidbokProject && sameDay.length > 1;
+            group.dayMatches = sameDay.map(function (g) { return g.kjMatch; }).filter(Boolean);
+
+            // Revision mot ALLA användares resor den dagen, inte bara egna.
+            group.dayTrips = await getTripsOnDay(group.date);
+            const cover = findRowCover(group, group.dayTrips);
+            group.coveringTrips = cover.trips;
+            group.coveredByDay = cover.byDay;
+            group.kjTrip = cover.trips[0] || null;
+            group.dismissed = !!dismissed[dismissKey(group)];
+        }
+        return Array.from(groups.values());
+    }
+
     async function analyze() {
         const container = document.getElementById('tidbokResultsContainer');
         container.innerHTML = '<div class="text-center py-6 text-gray-500"><div class="loading" style="border-top-color:#8b5cf6;display:inline-block;"></div> Analyserar Tidbok mot körjournal…</div>';
@@ -840,59 +1039,16 @@
             let from = document.getElementById('tidbokDateFrom').value;
             if (!from) {
                 // Hela historiken = från körjournalens första resa. Äldre Tidbok-poster har inget att jämföras med.
-                from = (await ensureTripsLoaded()).map(t => t ? tripDay(t) : '').filter(Boolean).sort()[0] || '';
+                from = await journalStart();
                 document.getElementById('tidbokDateFrom').value = from;
             }
             const to = document.getElementById('tidbokDateTo').value;
             const userChoiceVehicle = document.getElementById('tidbokVehicleSelect').value;
 
-            const tidbokData = await fetchTidbokData(tidbokUid, from, to);
-            const kjProjects = await ensureProjectsLoaded();
-            const groups = new Map();
-            tidbokData.records.forEach(function (rec) {
-                const key = rec.date + '_' + (rec.projectId || 'none');
-                if (!groups.has(key)) {
-                    groups.set(key, {
-                        date: rec.date,
-                        tidbokProject: rec.project,
-                        company: rec.company,
-                        notes: [],
-                        kjMatch: null,
-                        kjTrip: null,
-                        coveringTrips: [],
-                        dayTrips: [],
-                        matchScore: 0
-                    });
-                }
-                if (rec.notes) groups.get(key).notes.push(rec.notes);
-            });
-
-            for (const group of groups.values()) {
-                if (group.tidbokProject) {
-                    const m = findMatchingKorjournalProject(group.tidbokProject, kjProjects);
-                    if (m) {
-                        group.kjMatch = m.project;
-                        group.matchScore = m.score;
-                    }
-                }
-
-            }
-
-            for (const group of groups.values()) {
-                const sameDay = Array.from(groups.values()).filter(function (g) { return g.date === group.date && g.tidbokProject; });
-                group.multiProject = !!group.tidbokProject && sameDay.length > 1;
-                group.dayMatches = sameDay.map(function (g) { return g.kjMatch; }).filter(Boolean);
-
-                // Revision mot ALLA användares resor den dagen, inte bara egna.
-                group.dayTrips = await getTripsOnDay(group.date);
-                const cover = findRowCover(group, group.dayTrips);
-                group.coveringTrips = cover.trips;
-                group.coveredByDay = cover.byDay;
-                group.kjTrip = cover.trips[0] || null;
-            }
+            const groups = await buildAuditRows(from, to);
 
             analysisRows = await Promise.all(
-                Array.from(groups.values()).map(async function (group) {
+                groups.map(async function (group) {
                     if (group.kjTrip) return group; // täckt, behöver inget förslag
                     const defaults = await buildRowDefaults(group, userChoiceVehicle);
                     return Object.assign({}, group, {
@@ -1034,7 +1190,7 @@
                 html += '</td>';
                 html += '<td class="px-2 py-2 text-gray-700 whitespace-nowrap">' + dateStr + '</td>';
                 html += '<td class="px-2 py-2"><div class="text-gray-800 font-medium">' + escapeHtml(projName) + '</div>' + (companyName ? '<div class="text-gray-400">' + escapeHtml(companyName) + '</div>' : '') + '</td>';
-                html += '<td colspan="7" class="px-2 py-2 ' + (row.tidbokProject ? 'text-red-600' : 'text-gray-500') + '">' + unmatchedText(row) + '</td>';
+                html += '<td colspan="7" class="px-2 py-2 ' + (row.tidbokProject ? 'text-red-600' : 'text-gray-500') + '">' + unmatchedText(row) + (row.tidbokProject ? ' ' + dismissButton(row, idx) : '') + '</td>';
                 html += '</tr>';
                 return;
             }
@@ -1127,6 +1283,7 @@
             html += '</td>';
 
             html += '<td class="px-2 py-2 text-center">';
+            html += dismissButton(row, idx);
             html += '<button type="button" class="row-reset text-xs px-2 py-1 rounded bg-amber-400 hover:bg-amber-500 text-white font-medium" data-idx="' + idx + '" title="Återställ från historik">↻</button>';
             html += '</td>';
 
@@ -1188,6 +1345,13 @@
             });
         });
 
+        container.querySelectorAll('.row-dismiss').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                const row = analysisRows[parseInt(this.dataset.idx, 10)];
+                setDismissed(row, !row.dismissed);
+            });
+        });
+
         container.querySelectorAll('.row-reset').forEach(function (btn) {
             btn.addEventListener('click', function () {
                 resetSingleRow(parseInt(this.dataset.idx, 10));
@@ -1245,6 +1409,19 @@
 
         if (invalid.length) {
             showReslangdAlert('⚠️ Fyll i alla obligatoriska fält:\n' + invalid.join('\n'), 'error');
+            btn.disabled = false;
+            updateGenerateBtn();
+            return;
+        }
+
+        // Fordon som någon annan redan har registrerat samma dag
+        const conflicts = [];
+        for (const idx of selectedIdx) {
+            const row = analysisRows[idx];
+            const busy = othersUsingVehicle(await getTripsOnDay(row.date), row.edit.vehicle);
+            if (busy.length) conflicts.push(row.date + ': ' + busy.map(KJValidering.describe).join(', '));
+        }
+        if (conflicts.length && !confirm('⚠️ Fordonet användes redan av någon annan:\n\n' + conflicts.join('\n') + '\n\nVill du skapa resorna ändå?')) {
             btn.disabled = false;
             updateGenerateBtn();
             return;
@@ -1376,18 +1553,23 @@
         }, 6000);
     }
 
+    document.addEventListener('kj:trips', scheduleAlarm);
+
     function init() {
         log('Initierar…');
         if (!initTidbokFirebase()) { warn('Avbryter'); return; }
         if (typeof auth === 'undefined') return setTimeout(init, 1000);
 
         auth.onAuthStateChanged(function (user) {
+            dismissed = {};
+            dismissedLoaded = false;
             if (!user) return;
             log('Användare:', user.email);
 
             setTimeout(function () {
                 insertButton();
                 insertModal();
+                scheduleAlarm();
 
                 // Sessionen återställs automatiskt av Firebase (se initTidbokFirebase).
             }, 800);
@@ -1402,6 +1584,7 @@
 
     window.ReslangdAutomatik = {
         open: openAutoModal,
+        refreshAlarm: refreshAlarm,
         getUid: function () { return tidbokUid; },
         isAuthenticated: function () { return authenticated; },
         signOut: signOutFromTidbok,

@@ -325,16 +325,22 @@
         const dayKey = (d) => formatDateInput(new Date(d));
         const existing = new Set((typeof trips !== 'undefined' ? trips : []).filter(t => t && t.bil === vehicleReg && t.datum).map(t => dayKey(t.datum)));
         const dupDays = days.filter(d => existing.has(dayKey(d)));
-        let skipDup = false;
         if (dupDays.length) {
-            skipDup = confirm(`${vehicleReg} har redan resor ${dupDays.length} av dagarna (${dupDays.map(formatDateDisplay).join(', ')}).\n\nOK = hoppa över de dagarna\nAvbryt = skapa resor för alla dagar ändå`);
+            if (!confirm(`${vehicleReg} har redan resor ${dupDays.length} av dagarna (${dupDays.map(formatDateDisplay).join(', ')}).\n\nDe dagarna hoppas över. Fortsätta med resten?`)) return;
         }
-        const finalDays = skipDup ? days.filter(d => !existing.has(dayKey(d))) : days;
+        const finalDays = days.filter(d => !existing.has(dayKey(d)));
         if (finalDays.length === 0) {
             alert('Alla valda dagar har redan resor – inget att registrera.');
             return;
         }
-        if (finalDays !== days) { days.length = 0; finalDays.forEach(d => days.push(d)); }
+        days.length = 0;
+        finalDays.forEach(d => days.push(d));
+
+        // Projektet kan redan vara registrerat med ett annat fordon
+        const covered = [];
+        days.forEach(d => KJValidering.evaluate({ datum: dayKey(d), bil: vehicleReg, projekt: project, syfte_adress: syfteAddress, reslangd: dailyKm })
+            .warnings.forEach(w => covered.push(dayKey(d) + ': ' + w)));
+        if (covered.length && !confirm('⚠️ Kontrollera innan du sparar\n\n' + covered.join('\n') + '\n\nVill du registrera ändå?')) return;
 
         if (!confirm(`Generera ${days.length} resor för ${vehicleReg} med ${dailyKm} km per dag?`)) {
             return;

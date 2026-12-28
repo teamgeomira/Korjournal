@@ -1895,7 +1895,7 @@
 
         // Check for vehicle duplicate
         function checkVehicleDuplicate() {
-            const vehicleReg = document.getElementById('vehicleReg').value.trim().toUpperCase();
+            const vehicleReg = document.getElementById('vehicleReg').value.trim();
             const vehicleId = document.getElementById('vehicleId').value;
             
             if (!vehicleReg) {
@@ -1904,7 +1904,7 @@
             }
             
             const existingVehicle = vehicles.find(v => 
-                v.regnr.toUpperCase() === vehicleReg && v.id !== vehicleId
+                KJValidering.key(v.regnr) === KJValidering.key(vehicleReg) && v.id !== vehicleId
             );
             
             if (existingVehicle) {
@@ -1927,7 +1927,7 @@
             }
             
             const existingProject = projects.find(p => 
-                p.code.toUpperCase() === projectCode && p.id !== projectId
+                KJValidering.key(p.code) === KJValidering.key(projectCode) && p.id !== projectId
             );
             
             if (existingProject) {
@@ -1950,7 +1950,7 @@
             }
             
             const existingProject = projects.find(p => 
-                p.name.toLowerCase() === projectName.toLowerCase() && p.id !== projectId
+                KJValidering.key(p.name) === KJValidering.key(projectName) && p.id !== projectId
             );
             
             if (existingProject) {
@@ -1973,7 +1973,7 @@
             }
             
             const existingAddress = addresses.find(a => 
-                a.full.toLowerCase() === addressFull.toLowerCase() && a.id !== addressId
+                KJValidering.key(a.full) === KJValidering.key(addressFull) && a.id !== addressId
             );
             
             if (existingAddress) {
@@ -2627,7 +2627,7 @@
             
             const vehicleId = document.getElementById('vehicleId').value;
             const currentVersion = parseInt(document.getElementById('vehicleVersion').value) || 0;
-            const vehicleReg = document.getElementById('vehicleReg').value.trim();
+            const vehicleReg = KJValidering.cleanReg(document.getElementById('vehicleReg').value);
             const vehicleBrand = document.getElementById('vehicleBrand').value.trim();
             const vehicleModel = document.getElementById('vehicleModel').value.trim();
             const vehicleInitialKm = parseInt(document.getElementById('vehicleInitialKm').value) || 0;
@@ -3098,6 +3098,7 @@
                 updateAllVehiclesLatestKm();
                 updateTripsDisplay();
                 updateStatistics();
+                document.dispatchEvent(new Event('kj:trips')); // larm och validering
                 
                 // No llamamos a reconcile aquí para evitar bucles
             });
@@ -3242,12 +3243,13 @@
             const doubleCheck = document.getElementById('doubleCheckToggle').checked;
             if (doubleCheck) {
                 const vehicleReg = document.getElementById('bil').value;
-                const isDuplicate = checkForDuplicateTrip(null, vehicleReg, date, startAddress, syfteAddress, endAddress, startKm, stopKm);
-                if (isDuplicate) {
-                    if (!confirm('En liknande resa finns redan registrerad. Vill du fortsätta ändå?')) {
-                        return;
-                    }
-                }
+                if (!KJValidering.confirmTrip({
+                    datum: date,
+                    bil: vehicleReg,
+                    projekt: document.getElementById('projekt').value || '',
+                    syfte_adress: syfteAddress,
+                    reslangd: reslangdValue
+                })) return;
             }
             
             // Prepare trip data
@@ -3282,25 +3284,6 @@
                 .catch(error => {
                     alert('Ett fel inträffade: ' + error.message);
                 });
-        }
-
-        // Check for duplicate trip
-        function checkForDuplicateTrip(excludeId, vehicleReg, date, startAddr, syfteAddr, endAddr, startKm, stopKm) {
-            const tripDate = new Date(date);
-            
-            return trips.some(trip => {
-                if (excludeId && trip.id === excludeId) return false;
-                
-                const existingDate = new Date(trip.datum);
-                const isSameDay = tripDate.toDateString() === existingDate.toDateString();
-                const isSameVehicle = trip.bil === vehicleReg;
-                const isSameRoute = trip.start_adress === startAddr && 
-                                  trip.syfte_adress === syfteAddr && 
-                                  trip.slut_adress === endAddr;
-                const isSimilarDistance = Math.abs((trip.reslangd || 0) - (stopKm - startKm)) < 5;
-                
-                return isSameDay && isSameVehicle && isSameRoute && isSimilarDistance;
-            });
         }
 
         // Reconcile odometer readings for a specific vehicle (asynchronous, uses Firebase directly)
@@ -3586,20 +3569,17 @@
             // Check for duplicates if enabled
             const doubleCheck = document.getElementById('doubleCheckToggle').checked;
             if (doubleCheck) {
-                const vehicleReg = document.getElementById('editBil').value;
-                const date = document.getElementById('editDatum').value;
-                const startAddress = document.getElementById('editStartAdress').value;
-                const syfteAddress = document.getElementById('editSyfteAdress').value;
-                const endAddress = document.getElementById('editSlutAdress').value;
-                const startKm = parseInt(document.getElementById('editKmStart').value);
-                const stopKm = parseInt(document.getElementById('editKmStop').value);
-                
-                const isDuplicate = checkForDuplicateTrip(tripId, vehicleReg, date, startAddress, syfteAddress, endAddress, startKm, stopKm);
-                if (isDuplicate) {
-                    if (!confirm('En liknande resa finns redan registrerad. Vill du fortsätta ändå?')) {
-                        return;
-                    }
-                }
+                const candidate = {
+                    datum: document.getElementById('editDatum').value,
+                    bil: document.getElementById('editBil').value,
+                    projekt: document.getElementById('editProjekt').value || '',
+                    syfte_adress: document.getElementById('editSyfteAdress').value,
+                    reslangd: parseInt(document.getElementById('editReslangd').value)
+                };
+                // Kontrollera bara när något som kan skapa en dubblett har ändrats
+                const changed = KJValidering.day(trip.datum) !== candidate.datum || trip.bil !== candidate.bil ||
+                    (trip.projekt || '') !== candidate.projekt || trip.syfte_adress !== candidate.syfte_adress;
+                if (changed && !KJValidering.confirmTrip(candidate, tripId)) return;
             }
             
             const updatedTripData = {
@@ -3617,6 +3597,7 @@
                 updated_by: currentUser.email
             };
             
+            const previousVehicle = trip.bil;
             database.ref('trips/' + tripId).update(updatedTripData)
                 .then(() => {
                     alert('Resan har uppdaterats!');
@@ -3624,6 +3605,10 @@
                     
                     // Reconcile trips for this vehicle to ensure correct odometer readings
                     return reconcileVehicleTrips(updatedTripData.bil);
+                })
+                .then(() => {
+                    // Bytt fordon: räkna även om det gamla fordonet
+                    if (previousVehicle && previousVehicle !== updatedTripData.bil) return reconcileVehicleTrips(previousVehicle);
                 })
                 .catch(error => {
                     alert('Ett fel inträffade: ' + error.message);
@@ -3813,8 +3798,9 @@
             document.body.style.overflow = 'auto';
         }
     </script>
-        <script src="week.js?v=2.0.0"></script>
+        <script src="validering.js?v=1.0.0"></script>
+        <script src="week.js?v=2.1.0"></script>
         <script src="project-updater.js?v=2.0.0"></script>
-        <script src="Reslangd.js?v=2.4.0"></script>
+        <script src="Reslangd.js?v=2.5.0"></script>
 </body>
 </html>
