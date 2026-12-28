@@ -224,9 +224,22 @@
         return fuzzyScore(tripProjectName(trip), kjProject.name) >= 0.9;
     }
 
+    let dayIndex = { source: null, size: 0, byDay: new Map() };
+
     async function getTripsOnDay(date) {
         const allTrips = await ensureTripsLoaded();
-        return allTrips.filter(t => t && tripDay(t) === date);
+        // Index per dag, byggs om när reselistan har ändrats.
+        if (dayIndex.source !== allTrips || dayIndex.size !== allTrips.length) {
+            const byDay = new Map();
+            allTrips.forEach(t => {
+                const day = t ? tripDay(t) : '';
+                if (!day) return;
+                if (!byDay.has(day)) byDay.set(day, []);
+                byDay.get(day).push(t);
+            });
+            dayIndex = { source: allTrips, size: allTrips.length, byDay: byDay };
+        }
+        return dayIndex.byDay.get(date) || [];
     }
 
     // Alla resor, oavsett användare och fordon, som täcker projektet den dagen. Egna först.
@@ -234,6 +247,17 @@
         return dayTrips
             .filter(t => tripCoversProject(t, kjProject))
             .sort((a, b) => isMyTrip(b) - isMyTrip(a));
+    }
+
+    // Vilka resor täcker raden? Har Tidbok flera projekt samma dag räknas det som en lång
+    // rutt: en egen resa den dagen, eller någons resa till ett av projekten, täcker alla.
+    function findRowCover(row, dayTrips) {
+        const direct = row.kjMatch ? findCoveringTrips(dayTrips, row.kjMatch) : [];
+        if (direct.length || !row.multiProject) return { trips: direct, byDay: false };
+        const trips = dayTrips
+            .filter(t => isMyTrip(t) || row.dayMatches.some(p => tripCoversProject(t, p)))
+            .sort((a, b) => isMyTrip(b) - isMyTrip(a));
+        return { trips: trips, byDay: trips.length > 0 };
     }
 
     // Andras resor med fordonet den dagen. Tom lista = fordonet är ledigt för mig.
@@ -494,17 +518,18 @@
     }
 
     const FILTERS = [
-        { key: 'missing', icon: '⚠️', label: 'saknas', css: 'bg-amber-100 text-amber-800', title: 'Ingen har registrerat projektet den dagen och du har ingen annan resa då, eller så finns projektet inte i Körjournal (röda rader).' },
-        { key: 'check', icon: '🔎', label: 'att kontrollera', css: 'bg-orange-100 text-orange-800', title: 'Du har en resa den dagen, men till ett annat projekt. Komplettera bara om du även körde hit.' },
-        { key: 'mine', icon: '✅', label: 'registrerade av dig', css: 'bg-green-100 text-green-800', title: 'Projektet är täckt av din egen resa.' },
+        { key: 'missing', icon: '⚠️', label: 'saknas', css: 'bg-amber-100 text-amber-800', title: 'Dagar utan registrerad resa: ingen har kört till projektet och du har ingen annan resa den dagen.' },
+        { key: 'check', icon: '🔎', label: 'att kontrollera', css: 'bg-orange-100 text-orange-800', title: 'Tidbok har bara ett projekt den dagen, men din resa är registrerad på ett annat projekt.' },
+        { key: 'mine', icon: '✅', label: 'registrerade av dig', css: 'bg-green-100 text-green-800', title: 'Täckt av din egen resa. Flera projekt samma dag räknas som en lång resa.' },
         { key: 'others', icon: '👥', label: 'registrerade av andra', css: 'bg-purple-100 text-purple-800', title: 'Projektet är täckt av en annan användares resa.' },
         { key: 'selected', icon: '☑️', label: 'valda', css: 'bg-blue-100 text-blue-800', title: 'Rader som är markerade för generering.' },
-        { key: 'all', icon: '📋', label: 'totalt', css: 'bg-gray-200 text-gray-800', title: 'Alla rader i perioden.' }
+        { key: 'all', icon: '📋', label: 'totalt', css: 'bg-gray-200 text-gray-800', title: 'Alla rader i perioden, även Tidbok-poster utan projekt (kräver ingen resa).' }
     ];
 
     function rowStatus(row) {
         if (row.kjTrip) return isMyTrip(row.kjTrip) ? 'mine' : 'others';
-        return row.kjMatch && row.dayTrips.some(isMyTrip) ? 'check' : 'missing';
+        if (!row.tidbokProject) return 'noproject';
+        return row.dayTrips.some(isMyTrip) ? 'check' : 'missing';
     }
 
     function rowInFilter(row, key) {
@@ -540,6 +565,15 @@
         updateTabs();
     }
 
+    function unmatchedText(row) {
+        if (!row.tidbokProject) return 'Tidbok-post utan projekt – ingen resa krävs';
+        const mine = row.dayTrips.filter(isMyTrip);
+        const went = mine.length
+            ? 'Du har en resa denna dag: ' + escapeHtml(mine.map(function (t) { return (t.bil || '?') + ' → ' + tripProjectLabel(t); }).join(', ')) + '. '
+            : 'Ingen resa registrerad. ';
+        return '✗ ' + went + 'Projektet finns inte i Körjournal — skapa det först';
+    }
+
     // Förklarar i klartext varför raden inte räknas som registrerad.
     function describeMissing(row) {
         const project = escapeHtml(row.kjMatch.name);
@@ -548,9 +582,10 @@
         let html = '';
         if (mine.length) {
             const went = mine.map(function (t) { return (t.bil || '?') + ' till ' + tripProjectLabel(t); }).join(', ');
-            html += '<div class="text-orange-700 mt-1">Du körde ' + escapeHtml(went) + ' denna dag. Ingen resa till ' + project + ' är registrerad – komplettera bara om du även körde dit.</div>';
+            html += '<div class="text-orange-700 mt-1">Du körde ' + escapeHtml(went) + ' denna dag. Tidbok har bara ' + project + ' – kontrollera om resan har fel projekt eller om en resa saknas.</div>';
         } else {
             html += '<div class="text-amber-700 mt-1">Varken du eller någon annan har registrerat en resa till ' + project + ' denna dag.</div>';
+            if (row.multiProject) html += '<div class="text-gray-500">Flera projekt denna dag – en resa räcker för alla.</div>';
         }
         if (others.length) {
             html += '<details class="text-gray-500 mt-1"><summary style="cursor:pointer;">Andras resor samma dag (' + others.length + ')</summary>';
@@ -601,6 +636,7 @@
             '        <input type="date" id="tidbokDateFrom" class="input-enhanced text-sm" style="padding:6px 10px;">',
             '        <input type="date" id="tidbokDateTo" class="input-enhanced text-sm" style="padding:6px 10px;">',
             '        <button type="button" id="tidbokAnalyzeBtn" class="text-sm px-4 py-1.5 rounded bg-purple-500 text-white hover:bg-purple-600 font-medium">🔍 Analysera</button>',
+            '        <button type="button" id="tidbokFromStartBtn" class="text-sm px-4 py-1.5 rounded bg-white border border-purple-400 text-purple-700 hover:bg-purple-50 font-medium">⏮ Från början</button>',
             '        <span id="tidbokUidLabel" class="text-xs text-gray-500 ml-auto"></span>',
             '      </div>',
 
@@ -657,6 +693,10 @@
         document.getElementById('tidbokConnectBtn').addEventListener('click', onConnectClick);
         document.getElementById('tidbokDisconnectBtn').addEventListener('click', onDisconnectClick);
         document.getElementById('tidbokAnalyzeBtn').addEventListener('click', analyze);
+        document.getElementById('tidbokFromStartBtn').addEventListener('click', function () {
+            document.getElementById('tidbokDateFrom').value = '';
+            analyze();
+        });
         document.getElementById('tidbokGenerateBtn').addEventListener('click', generateSelected);
         document.getElementById('tidbokResetAllBtn').addEventListener('click', resetAllRows);
         document.getElementById('tidbokCancelGenBtn').addEventListener('click', function () {
@@ -773,7 +813,7 @@
         const today = new Date().toISOString().split('T')[0];
         const fromInput = document.getElementById('tidbokDateFrom');
         const toInput = document.getElementById('tidbokDateTo');
-        if (!fromInput.value) fromInput.value = today;
+        // Tomt startdatum = hela historiken från första Tidbok-posten.
         if (!toInput.value) toInput.value = today;
 
         const vSelect = document.getElementById('tidbokVehicleSelect');
@@ -802,6 +842,9 @@
             const userChoiceVehicle = document.getElementById('tidbokVehicleSelect').value;
 
             const tidbokData = await fetchTidbokData(tidbokUid, from, to);
+            if (!from && tidbokData.records.length) {
+                document.getElementById('tidbokDateFrom').value = tidbokData.records[tidbokData.records.length - 1].date;
+            }
             const kjProjects = await ensureProjectsLoaded();
             const groups = new Map();
             tidbokData.records.forEach(function (rec) {
@@ -831,16 +874,24 @@
                     }
                 }
 
+            }
+
+            for (const group of groups.values()) {
+                const sameDay = Array.from(groups.values()).filter(function (g) { return g.date === group.date && g.tidbokProject; });
+                group.multiProject = !!group.tidbokProject && sameDay.length > 1;
+                group.dayMatches = sameDay.map(function (g) { return g.kjMatch; }).filter(Boolean);
+
                 // Revision mot ALLA användares resor den dagen, inte bara egna.
                 group.dayTrips = await getTripsOnDay(group.date);
-                if (group.kjMatch) {
-                    group.coveringTrips = findCoveringTrips(group.dayTrips, group.kjMatch);
-                    group.kjTrip = group.coveringTrips[0] || null;
-                }
+                const cover = findRowCover(group, group.dayTrips);
+                group.coveringTrips = cover.trips;
+                group.coveredByDay = cover.byDay;
+                group.kjTrip = cover.trips[0] || null;
             }
 
             analysisRows = await Promise.all(
                 Array.from(groups.values()).map(async function (group) {
+                    if (group.kjTrip) return group; // täckt, behöver inget förslag
                     const defaults = await buildRowDefaults(group, userChoiceVehicle);
                     return Object.assign({}, group, {
                         edit: {
@@ -967,7 +1018,7 @@
                 html += '<td class="px-2 py-2 text-center"><span class="text-green-600">' + (mine ? '✅' : '👥') + '</span></td>';
                 html += '<td class="px-2 py-2 text-gray-700 whitespace-nowrap">' + dateStr + '</td>';
                 html += '<td class="px-2 py-2"><div class="text-gray-800 font-medium">' + escapeHtml(projName) + '</div>' + (companyName ? '<div class="text-gray-400">' + escapeHtml(companyName) + '</div>' : '') + '</td>';
-                html += '<td colspan="7" class="px-2 py-2 ' + (mine ? 'text-green-700' : 'text-purple-700') + '">' + (mine ? 'Redan registrerad' : 'Registrerad av annan användare') + ' – ' + escapeHtml(details) + '</td>';
+                html += '<td colspan="7" class="px-2 py-2 ' + (mine ? 'text-green-700' : 'text-purple-700') + '">' + (row.coveredByDay ? 'Täckt av dagens resa (flera projekt i Tidbok)' : mine ? 'Redan registrerad' : 'Registrerad av annan användare') + ' – ' + escapeHtml(details) + '</td>';
                 html += '</tr>';
                 return;
             }
@@ -981,7 +1032,7 @@
                 html += '</td>';
                 html += '<td class="px-2 py-2 text-gray-700 whitespace-nowrap">' + dateStr + '</td>';
                 html += '<td class="px-2 py-2"><div class="text-gray-800 font-medium">' + escapeHtml(projName) + '</div>' + (companyName ? '<div class="text-gray-400">' + escapeHtml(companyName) + '</div>' : '') + '</td>';
-                html += '<td colspan="7" class="px-2 py-2 text-red-600">✗ Ingen matchning — skapa projektet i Körjournal först</td>';
+                html += '<td colspan="7" class="px-2 py-2 ' + (row.tidbokProject ? 'text-red-600' : 'text-gray-500') + '">' + unmatchedText(row) + '</td>';
                 html += '</tr>';
                 return;
             }
@@ -1218,9 +1269,10 @@
             const vehicleReg = row.edit.vehicle;
 
             // Kontrollera igen: någon kan ha registrerat resan sedan analysen gjordes.
-            const createdKey = row.date + '|' + row.kjMatch.code;
-            const nowCovered = findCoveringTrips(await getTripsOnDay(row.date), row.kjMatch);
-            if (createdKeys.has(createdKey) || nowCovered.length) {
+            // Flera projekt samma dag = en resa räcker.
+            const createdKey = row.multiProject ? row.date : row.date + '|' + row.kjMatch.code;
+            const nowCovered = findRowCover(row, await getTripsOnDay(row.date));
+            if (createdKeys.has(createdKey) || nowCovered.trips.length) {
                 skipped.push(row.date + ' ' + row.kjMatch.name);
                 continue;
             }
@@ -1286,7 +1338,7 @@
         if (typeof loadVehicles === 'function') loadVehicles();
 
         const skippedText = skipped.length
-            ? '\nℹ️ ' + skipped.length + ' hoppades över (redan registrerade):\n' + skipped.join('\n')
+            ? '\nℹ️ ' + skipped.length + ' hoppades över (redan täckta):\n' + skipped.join('\n')
             : '';
 
         if (failed.length === 0) {
