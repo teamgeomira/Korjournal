@@ -813,7 +813,7 @@
         const today = new Date().toISOString().split('T')[0];
         const fromInput = document.getElementById('tidbokDateFrom');
         const toInput = document.getElementById('tidbokDateTo');
-        // Tomt startdatum = hela historiken från första Tidbok-posten.
+        // Tomt startdatum = hela historiken från körjournalens första resa.
         if (!toInput.value) toInput.value = today;
 
         const vSelect = document.getElementById('tidbokVehicleSelect');
@@ -837,14 +837,16 @@
         container.innerHTML = '<div class="text-center py-6 text-gray-500"><div class="loading" style="border-top-color:#8b5cf6;display:inline-block;"></div> Analyserar Tidbok mot körjournal…</div>';
 
         try {
-            const from = document.getElementById('tidbokDateFrom').value;
+            let from = document.getElementById('tidbokDateFrom').value;
+            if (!from) {
+                // Hela historiken = från körjournalens första resa. Äldre Tidbok-poster har inget att jämföras med.
+                from = (await ensureTripsLoaded()).map(t => t ? tripDay(t) : '').filter(Boolean).sort()[0] || '';
+                document.getElementById('tidbokDateFrom').value = from;
+            }
             const to = document.getElementById('tidbokDateTo').value;
             const userChoiceVehicle = document.getElementById('tidbokVehicleSelect').value;
 
             const tidbokData = await fetchTidbokData(tidbokUid, from, to);
-            if (!from && tidbokData.records.length) {
-                document.getElementById('tidbokDateFrom').value = tidbokData.records[tidbokData.records.length - 1].date;
-            }
             const kjProjects = await ensureProjectsLoaded();
             const groups = new Map();
             tidbokData.records.forEach(function (rec) {

@@ -3633,9 +3633,12 @@
         // Delete trip
         function deleteTrip(tripId) {
             if (confirm('Är du säker på att du vill ta bort denna resa?')) {
+                const deletedTrip = trips.find(t => t.id === tripId);
                 database.ref('trips/' + tripId).remove()
                     .then(() => {
                         alert('Resa borttagen!');
+                        // Räkna om mätarställningen så att varken resor eller fordon får hål efter borttagningen
+                        if (deletedTrip && deletedTrip.bil) return reconcileVehicleTrips(deletedTrip.bil);
                     })
                     .catch(error => {
                         alert('Ett fel inträffade: ' + error.message);
@@ -3812,6 +3815,6 @@
     </script>
         <script src="week.js?v=2.0.0"></script>
         <script src="project-updater.js?v=2.0.0"></script>
-        <script src="Reslangd.js?v=2.3.0"></script>
+        <script src="Reslangd.js?v=2.4.0"></script>
 </body>
 </html>
