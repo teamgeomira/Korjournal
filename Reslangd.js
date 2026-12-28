@@ -538,24 +538,51 @@
 
     function dismissRef() { return database.ref('userDefaults/' + currentUser.uid + '_ingenResa'); }
 
+    // Lokal kopia: används om databasen inte tillåter skrivning, och skickas upp när det går.
+    function localDismissed(value) {
+        const k = 'reslangd_ingen_resa_' + currentUser.uid;
+        try {
+            if (value) localStorage.setItem(k, JSON.stringify(value));
+            return JSON.parse(localStorage.getItem(k) || '{}') || {};
+        } catch (e) { return {}; }
+    }
+
     async function loadDismissed() {
         if (dismissedLoaded || !currentUser) return;
+        const local = localDismissed();
+        let remote = {};
         try {
-            dismissed = (await dismissRef().once('value')).val() || {};
-            dismissedLoaded = true;
-        } catch (e) { warn('ingen resa:', e.message); }
+            remote = (await dismissRef().once('value')).val() || {};
+            const pending = {};
+            Object.keys(local).forEach(k => { if (!remote[k]) pending[k] = local[k]; });
+            if (Object.keys(pending).length) await dismissRef().update(pending);
+            localDismissed({}); // allt finns nu i databasen
+        } catch (e) { warn('ingen resa (lokal kopia används):', e.message); }
+        dismissed = Object.assign({}, remote, local);
+        dismissedLoaded = true;
     }
 
     async function setDismissed(row, on) {
         const k = dismissKey(row);
+        const local = localDismissed();
         try {
             await dismissRef().child(k).set(on ? new Date().toISOString() : null);
-            if (on) dismissed[k] = true; else delete dismissed[k];
-            row.dismissed = on;
-            if (on) row.selected = false;
-            renderAnalysisTable();
-            scheduleAlarm();
-        } catch (e) { showReslangdAlert('Kunde inte spara: ' + e.message, 'error'); }
+            delete local[k];
+            localDismissed(local);
+        } catch (e) {
+            warn('ingen resa sparas lokalt:', e.message);
+            if (on) local[k] = new Date().toISOString(); else delete local[k];
+            if (!!localDismissed(local)[k] !== on) {
+                showReslangdAlert('Kunde inte spara: ' + e.message, 'error');
+                return;
+            }
+            showReslangdAlert(on ? '✅ Sparat i den här webbläsaren' : '✅ Ångrat', 'success');
+        }
+        if (on) dismissed[k] = true; else delete dismissed[k];
+        row.dismissed = on;
+        if (on) row.selected = false;
+        renderAnalysisTable();
+        scheduleAlarm();
     }
 
     function rowStatus(row) {
